@@ -1,5 +1,6 @@
 import { store, dayKey } from './store.js';
-import { openPdf, readMeta, renderCover, renderPage, extractPage, chunkText, detectLang } from './pdftext.js';
+import { chunkText, detectLang } from './pdftext.js';
+import { importFile, openBookFile, ACCEPT, FORMATS_LABEL } from './docs.js';
 import { Player, PIPER_VOICES } from './player.js';
 
 window.__inArtifact = !!(window.claude && typeof window.claude.use === 'function');
@@ -206,7 +207,7 @@ let dragDepth = 0;
 window.addEventListener('dragenter', (e) => { if (curView !== 'biblioteca' || !e.dataTransfer?.types?.includes('Files')) return; dragDepth++; $('#dropHint').hidden = false; });
 window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('#dropHint').hidden = true; } });
 window.addEventListener('dragover', (e) => { if (curView === 'biblioteca') e.preventDefault(); });
-window.addEventListener('drop', (e) => { if (curView !== 'biblioteca') return; e.preventDefault(); dragDepth = 0; $('#dropHint').hidden = true; importFiles([...e.dataTransfer.files].filter((f) => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name))); });
+window.addEventListener('drop', (e) => { if (curView !== 'biblioteca') return; e.preventDefault(); dragDepth = 0; $('#dropHint').hidden = true; importFiles([...e.dataTransfer.files]); });
 
 async function importFiles(files) {
   if (!files.length) return;
@@ -216,28 +217,22 @@ async function importFiles(files) {
     $('#ibTitle').textContent = `Importando ${i + 1} de ${files.length}: ${f.name}`;
     bar.style.width = '8%';
     try {
-      const buf = await f.arrayBuffer();
-      const pdf = await openPdf(buf);
-      bar.style.width = '30%';
-      const meta = await readMeta(pdf, f.name);
-      const cover = await renderCover(pdf).catch(() => null);
-      bar.style.width = '55%';
-      let sample = '';
-      const probe = Math.min(pdf.numPages, 12);
-      for (let p = 1; p <= probe && sample.length < 6000; p++) sample += (await extractPage(pdf, p)).map((x) => x.t).join(' ') + ' ';
+      bar.style.width = '25%';
+      const r = await importFile(f);
       bar.style.width = '75%';
-      const b = { id: uid(), title: meta.title, author: meta.author, pages: pdf.numPages, cover, size: f.size, addedAt: Date.now(), lastOpenedAt: 0, progress: { page: 1, para: 0, chunk: 0, at: 0 }, hasText: sample.replace(/\s/g, '').length > 40, lang: detectLang(sample), fav: false, finished: false };
-      pdf.destroy();
+      const b = { id: uid(), title: r.title, author: r.author, pages: r.pages, cover: r.cover, size: f.size, format: r.kind === 'pdf' ? 'pdf' : 'text', srcType: (f.name.match(/\.([a-z0-9]+)$/i) || [])[1]?.toLowerCase() || '', addedAt: Date.now(), lastOpenedAt: 0, progress: { page: 1, para: 0, chunk: 0, at: 0 }, hasText: r.hasText, lang: r.lang || detectLang(r.sample || ''), fav: false, finished: false };
       await store.saveBook(b);
-      const where = await store.putFile(b, new Blob([buf], { type: 'application/pdf' }));
+      const where = await store.putFile(b, r.blob);
       bar.style.width = '100%';
-      if (ai.aiAvailable() && b.hasText) ai.classify(b.title, b.author, sample).then((r) => { if (r && GENRES.includes(r.genre)) { b.genre = r.genre; store.saveBook(b); if (curView === 'biblioteca') renderLibrary(); } }).catch(() => {});
+      const sample = r.sample;
+      if (ai.aiAvailable() && b.hasText) ai.classify(b.title, b.author, sample).then((x) => { if (x && GENRES.includes(x.genre)) { b.genre = x.genre; store.saveBook(b); if (curView === 'biblioteca') renderLibrary(); } }).catch(() => {});
       added++;
       if (where === 'local:too_large') toast(`“${b.title}” tem mais de 20 MB: ficou salvo só neste aparelho.`, 5000);
       else if (!b.hasText) toast(`“${b.title}” parece ser digitalizado (sem texto). Dá para ver no modo Original, mas não ouvir.`, 6000);
     } catch (err) {
       console.error(err);
-      toast(`Não foi possível abrir ${f.name}${/password/i.test(err?.name + err?.message) ? ' (PDF protegido por senha)' : ''}.`, 5000);
+      const why = /password/i.test(err?.name + err?.message) ? ' (PDF protegido por senha)' : err?.message && !/^(TypeError|RangeError)/.test(err.name) ? ': ' + err.message : '';
+      toast(`Não foi possível abrir ${f.name}${why}`, 7000);
     }
     renderLibrary();
   }
@@ -248,7 +243,7 @@ async function importFiles(files) {
 /* ---------------- leitor ---------------- */
 const player = new Player({
   getPage: (n) => reader.getPage(n),
-  pageCount: () => reader.pdf ? reader.pdf.numPages : 0,
+  pageCount: () => reader.doc ? reader.doc.numPages : 0,
   audio: $('#audioEl'), keepAlive: $('#keepAlive'),
 });
 
@@ -260,16 +255,17 @@ const reader = {
     const b = store.books.get(id);
     if (!b) { if (store.books.size || !store._booting) { toast('Livro não encontrado'); location.hash = '#biblioteca'; } return; }
     document.body.style.overflow = 'hidden';
-    if (this.book && this.book.id === id && this.pdf) { this.show(this.page); this.updateMeta(); return; }
+    if (this.book && this.book.id === id && this.doc) { this.show(this.page); this.updateMeta(); return; }
     player.stop();
-    if (this.pdf) { this.pdf.destroy(); this.pdf = null; }
+    if (this.doc) { this.doc.destroy(); this.doc = null; }
     this.book = b; this.cache = {}; this.pending = {};
     $('#rTitle').textContent = b.title; $('#rMeta').textContent = 'Abrindo…';
     $('#pageText').innerHTML = '<p class="notext">Abrindo o livro…</p>';
     try {
       const blob = await store.getFile(b);
       if (!blob) throw new Error('O arquivo deste livro não está neste aparelho. Abra-o no aparelho onde foi adicionado' + (store.cloudOn ? '' : ' ou use a versão na nuvem') + '.');
-      this.pdf = await openPdf(await blob.arrayBuffer());
+      this.doc = await openBookFile(blob, b);
+      $('.reader-top .seg').hidden = this.doc.kind !== 'pdf';
       const saved = await store.getText(b.id);
       if (saved && saved.pages) this.cache = saved.pages;
     } catch (err) {
@@ -284,8 +280,9 @@ const reader = {
     syncVoicePrefs();
     const pos = b.progress || { page: 1, para: 0, chunk: 0 };
     player.pos = { page: pos.page || 1, para: pos.para || 0, chunk: pos.chunk || 0 };
-    this.setMode(b.hasText === false ? 'pdf' : (S().lastMode === 'pdf' ? 'pdf' : 'text'), true);
-    $('#pgSlider').max = this.pdf.numPages;
+    this.setMode(this.doc.kind !== 'pdf' ? 'text' : b.hasText === false ? 'pdf' : (S().lastMode === 'pdf' ? 'pdf' : 'text'), true);
+    $('#pgSlider').max = this.doc.numPages;
+    if (b.pages !== this.doc.numPages) { b.pages = this.doc.numPages; store.saveBook(b, { soon: true }); }
     await notes.load(b.id);
     this.allowAhead = false;
     await this.show(player.pos.page);
@@ -309,11 +306,11 @@ const reader = {
   furthest() { return Math.max(this.book?.furthest || 1, this.page || 1, player.pos.page || 1); },
 
   async getPage(n) {
-    if (!this.pdf || n < 1 || n > this.pdf.numPages) return [];
+    if (!this.doc || n < 1 || n > this.doc.numPages) return [];
     if (this.cache[n]) return this.cache[n];
     if (!this.pending[n]) {
-      const pdf = this.pdf, bookId = this.book.id;
-      this.pending[n] = extractPage(pdf, n).then((paras) => {
+      const doc = this.doc, bookId = this.book.id;
+      this.pending[n] = doc.paras(n).then((paras) => {
         const out = paras.map((p) => ({ t: p.t, h: p.h, c: chunkText(p.t) }));
         if (this.book && this.book.id === bookId) { this.cache[n] = out; this.saveTextSoon(); }
         return out;
@@ -328,7 +325,7 @@ const reader = {
   },
   async extractAll(b) {
     // extrai o livro inteiro em segundo plano para navegação e leitura sem esperas
-    for (let n = 1; this.pdf && this.book === b && n <= this.pdf.numPages; n++) {
+    for (let n = 1; this.doc && this.book === b && n <= this.doc.numPages; n++) {
       if (!this.cache[n]) { await this.getPage(n); await new Promise((r) => setTimeout(r, 15)); }
     }
   },
@@ -347,10 +344,10 @@ const reader = {
   },
   setFlow(f) { store.saveSettings({ flow: f }); applyLook(); this.rerender(); },
   /** Redesenha mantendo a página atual (troca de modo, zoom, tamanho de tela). */
-  rerender() { if (!this.pdf) return; this.built = false; this.show(this.page, { force: true }); },
+  rerender() { if (!this.doc) return; this.built = false; this.show(this.page, { force: true }); },
 
   updatePageUI(n, noText) {
-    const N = this.pdf.numPages;
+    const N = this.doc.numPages;
     this.noText = noText;
     $('#pgSlider').value = n;
     $('#pgNow').innerHTML = pageLabel(n, N, noText);
@@ -366,7 +363,7 @@ const reader = {
     this.updatePageUI(n, noText);
     if ((player.state === 'idle' || player.state === 'paused') && player.pos.page !== n) player.pos = { page: n, para: 0, chunk: 0 };
     clearTimeout(this.progT); this.progT = setTimeout(() => this.saveProgress(), 600);
-    if (n === this.pdf.numPages && this.book && !this.book.finished && !this.sampleEnd) { this.book.finished = true; this.book.finishedAt = Date.now(); store.saveBook(this.book, { soon: true }); }
+    if (n === this.doc.numPages && this.book && !this.book.finished && !this.sampleEnd) { this.book.finished = true; this.book.finishedAt = Date.now(); store.saveBook(this.book, { soon: true }); }
   },
 
   /** Preenche a seção de uma página: texto, ou a imagem original (modo Original ou página sem texto). */
@@ -374,11 +371,11 @@ const reader = {
     if (!sec || sec.dataset.filled === '1' || sec.dataset.filling === '1') return;
     sec.dataset.filling = '1';
     const paras = await this.getPage(n);
-    const noText = this.book?.hasText === false || !paras.length;
+    const noText = this.doc.kind === 'pdf' && (this.book?.hasText === false || !paras.length);
     const scroller = $('#rScroll'), top = scroller.getBoundingClientRect().top;
     const above = sec.getBoundingClientRect().top < top + 70, before = sec.offsetHeight;
     let html = `<div class="pg-num">${pageLabel(n, 0, noText)}</div>`;
-    const asImage = this.mode === 'pdf' || noText;
+    const asImage = this.doc.kind === 'pdf' && (this.mode === 'pdf' || noText);
     if (asImage) html += `<div class="page-img"><canvas aria-label="Página ${n} original"></canvas></div>` + (noText && this.mode === 'text' ? '<p class="notext sm">Esta página é uma imagem (ou está em branco). A leitura em voz alta pula para a próxima página com texto.</p>' : '');
     else html += paras.map((p, i) => `<p class="${p.h ? 'h' : ''}">${p.c.map((c, j) => `<span class="s" data-k="${i}.${j}">${esc(c)}</span>`).join('')}</p>`).join('');
     sec.innerHTML = html;
@@ -389,8 +386,8 @@ const reader = {
       const base = this.mode === 'pdf' ? Math.min(scroller.clientWidth - 36, 980) * S().zoom : Math.min(box.clientWidth || scroller.clientWidth - 36, 900) * (S().zoom || 1);
       const c = sec.querySelector('canvas');
       // reserva o espaço antes de desenhar, para a rolagem não pular
-      try { const pg = await this.pdf.getPage(n); const vp = pg.getViewport({ scale: 1 }); c.style.width = Math.max(200, base) + 'px'; c.style.aspectRatio = vp.width + ' / ' + vp.height; } catch (e) {}
-      renderPage(this.pdf, n, c, Math.max(200, base)).catch(() => {});
+      try { const ar = await this.doc.aspect(n); c.style.width = Math.max(200, base) + 'px'; c.style.aspectRatio = String(ar); } catch (e) {}
+      this.doc.renderPage(n, c, Math.max(200, base)).catch(() => {});
     }
     sec.style.minHeight = '';
     if (above) scroller.scrollTop += sec.offsetHeight - before;
@@ -399,9 +396,9 @@ const reader = {
   },
 
   async show(n, { dir = 0, force = false } = {}) {
-    if (!this.pdf) return;
-    const N = this.sampleEnd ? Math.min(this.pdf.numPages, this.sampleEnd + 1) : this.pdf.numPages;
-    n = Math.max(1, Math.min(this.pdf.numPages, n));
+    if (!this.doc) return;
+    const N = this.sampleEnd ? Math.min(this.doc.numPages, this.sampleEnd + 1) : this.doc.numPages;
+    n = Math.max(1, Math.min(this.doc.numPages, n));
     const flow = this.flow();
     $('#rScroll').dataset.flow = flow;
     if (flow === 'scroll') {
@@ -428,8 +425,8 @@ const reader = {
 
   /** Seta, botão, teclado: no modo "deslizar" a troca é animada. */
   async turn(dir) {
-    const n = this.page + dir, N = this.pdf ? this.pdf.numPages : 0;
-    if (!this.pdf || this.turning) return;
+    const n = this.page + dir, N = this.doc ? this.doc.numPages : 0;
+    if (!this.doc || this.turning) return;
     if (this.flow() === 'scroll') return this.show(Math.max(1, Math.min(N, n)));
     if (n < 1 || n > N) return this.bounce(dir);
     if (this.flow() !== 'swipe' || matchMedia('(prefers-reduced-motion: reduce)').matches) return this.show(n);
@@ -498,7 +495,7 @@ const reader = {
   },
   /** Na rolagem, descobre qual página está no topo da tela. */
   trackScroll() {
-    if (this.flow() !== 'scroll' || !this.secs || !this.pdf) return;
+    if (this.flow() !== 'scroll' || !this.secs || !this.doc) return;
     const y = $('#rScroll').getBoundingClientRect().top + 130;
     let lo = 0, hi = this.secs.length - 1, ans = 0;
     while (lo <= hi) { const mid = (lo + hi) >> 1; if (this.secs[mid].getBoundingClientRect().top <= y) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
@@ -527,8 +524,8 @@ const reader = {
     store.saveBook(this.book, { soon: true });
   },
   updateMeta() {
-    const b = this.book; if (!b || !this.pdf) return;
-    $('#rMeta').textContent = [b.author, `${this.pdf.numPages} páginas`].filter(Boolean).join(' · ');
+    const b = this.book; if (!b || !this.doc) return;
+    $('#rMeta').textContent = [b.author, `${this.doc.numPages} ${this.doc.numPages === 1 ? 'página' : 'páginas'}`, b.format === 'text' && b.srcType ? b.srcType.toUpperCase() : ''].filter(Boolean).join(' · ');
   },
   countPage() {
     // uma página conta como lida se ficou à vista por 8 s ou foi ouvida
@@ -553,7 +550,7 @@ $('#modeText').onclick = () => reader.setMode('text');
 $('#modePdf').onclick = () => reader.setMode('pdf');
 $('#pgPrev').onclick = () => reader.turn(-1);
 $('#pgNext').onclick = () => reader.turn(1);
-$('#pgSlider').addEventListener('input', (e) => { $('#pgNow').innerHTML = pageLabel(+e.target.value, reader.pdf?.numPages || 0, false); });
+$('#pgSlider').addEventListener('input', (e) => { $('#pgNow').innerHTML = pageLabel(+e.target.value, reader.doc?.numPages || 0, false); });
 $('#pgSlider').addEventListener('change', (e) => {
   const n = +e.target.value;
   if (player.state === 'playing' || player.state === 'loading') player.jump({ page: n, para: 0, chunk: 0 });
@@ -633,7 +630,7 @@ document.addEventListener('keydown', (e) => {
 const drag = { on: false };
 const rs = $('#rScroll');
 rs.addEventListener('pointerdown', (e) => {
-  if (reader.flow() !== 'swipe' || reader.turning || !reader.pdf) return;
+  if (reader.flow() !== 'swipe' || reader.turning || !reader.doc) return;
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   if (e.target.closest('button,a,input,select,textarea,.pop,.sample-banner')) return;
   Object.assign(drag, { on: true, active: false, id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(), dx: 0, mouse: e.pointerType === 'mouse' });
@@ -651,7 +648,7 @@ rs.addEventListener('pointermove', (e) => {
     document.body.classList.add('dragging');
     $('#pageText').style.transition = 'none';
   }
-  const N = reader.pdf.numPages;
+  const N = reader.doc.numPages;
   const atEdge = (dx > 0 && reader.page <= 1) || (dx < 0 && reader.page >= N);
   drag.dx = atEdge ? dx * 0.25 : dx;
   const w = rs.clientWidth;
@@ -666,7 +663,7 @@ const endDrag = (e) => {
   reader.suppressClick = true; setTimeout(() => (reader.suppressClick = false), 80);
   const w = rs.clientWidth, dt = Math.max(1, Date.now() - drag.t), v = drag.dx / dt;
   const dir = drag.dx < 0 ? 1 : -1, n = reader.page + dir;
-  const ok = n >= 1 && n <= reader.pdf.numPages && (Math.abs(drag.dx) > w * 0.2 || Math.abs(v) > 0.45);
+  const ok = n >= 1 && n <= reader.doc.numPages && (Math.abs(drag.dx) > w * 0.2 || Math.abs(v) > 0.45);
   if (ok) reader.slide(dir, drag.dx);
   else { const st = $('#pageText'); st.style.transition = 'transform 220ms cubic-bezier(.22,.7,.25,1), opacity 220ms'; st.style.transform = ''; st.style.opacity = ''; setTimeout(() => (st.style.transition = ''), 240); }
 };
@@ -970,12 +967,12 @@ async function exportMenu(ids) {
 async function openSample(id, mode) {
   location.hash = '#livro-' + id;
   // espera o leitor abrir o livro
-  for (let i = 0; i < 100 && !(reader.book?.id === id && reader.pdf); i++) await new Promise((r) => setTimeout(r, 100));
-  if (!reader.pdf) return;
-  for (let p = 1; p <= Math.min(reader.pdf.numPages, 40); p++) await reader.getPage(p);
+  for (let i = 0; i < 100 && !(reader.book?.id === id && reader.doc); i++) await new Promise((r) => setTimeout(r, 100));
+  if (!reader.doc) return;
+  for (let p = 1; p <= Math.min(reader.doc.numPages, 40); p++) await reader.getPage(p);
   const chs = await study.chapters();
   const first = chs.find((c) => c.title !== 'Início' && c.end - c.start >= 0) || chs[0];
-  reader.sampleEnd = Math.max(first.end, Math.min(reader.pdf.numPages, 3));
+  reader.sampleEnd = Math.max(first.end, Math.min(reader.doc.numPages, 3));
   const startPage = first.start || 1;
   await reader.show(startPage);
   player.pos = { page: startPage, para: 0, chunk: 0 };
@@ -1013,7 +1010,7 @@ $('#recBtn').onclick = async () => {
 
 /* ---------------- ferramentas do leitor ---------------- */
 $('#rAI').onclick = () => { closeMenus(); study.open('ask'); };
-$('#rTools').onclick = (e) => { e.stopPropagation(); closeMenus(); $('#typePanel').hidden = true; $('#modeToolLbl').textContent = reader.mode === 'text' ? 'Ver página original' : 'Ver como texto'; $('#toolsMenu').hidden = !$('#toolsMenu').hidden; };
+$('#rTools').onclick = (e) => { e.stopPropagation(); closeMenus(); $('#typePanel').hidden = true; $('#modeToolLbl').textContent = reader.mode === 'text' ? 'Ver página original' : 'Ver como texto'; $('[data-tool="mode"]').hidden = reader.doc?.kind !== 'pdf'; $('#toolsMenu').hidden = !$('#toolsMenu').hidden; };
 $('#toolsMenu').onclick = (e) => {
   const b = e.target.closest('[data-tool]'); if (!b) return;
   $('#toolsMenu').hidden = true;

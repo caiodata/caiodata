@@ -1,6 +1,6 @@
 /* Service worker: deixa o app abrir offline e instalável. */
-const V = 'folha-v7';
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/store.js', 'js/pdftext.js', 'js/player.js', 'js/piper-worker.js', 'js/ui.js', 'js/ai.js', 'js/notes.js', 'js/share.js', 'js/study.js', 'js/habits.js', 'js/ambient.js', 'js/focus.js', 'js/voicecmd.js', 'vendor/jspdf.umd.min.js',
+const V = 'folha-v8';
+const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/store.js', 'js/pdftext.js', 'js/player.js', 'js/piper-worker.js', 'js/ui.js', 'js/docs.js', 'js/ai.js', 'js/notes.js', 'js/share.js', 'js/study.js', 'js/habits.js', 'js/ambient.js', 'js/focus.js', 'js/voicecmd.js', 'vendor/jspdf.umd.min.js',
   'vendor/pdf.min.js', 'vendor/pdf.worker.min.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(V).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {

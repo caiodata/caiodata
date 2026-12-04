@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Leitor e Audiolivros</title>
-<meta name="description" content="Leitor de PDFs com voz IA, biblioteca e métricas de leitura.">
+<meta name="description" content="Leitor de livros (PDF, EPUB, MOBI, DOCX e mais) com voz IA, biblioteca e métricas de leitura.">
 <meta name="theme-color" content="#fbfaf7">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -57,9 +57,9 @@
         <button class="goal-chip glass-sheet" id="goalChip" aria-label="Meta diária"></button>
         <label class="btn glass primary" for="fileInput">
           <svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
-          <span>Adicionar PDF</span>
+          <span>Adicionar livro</span>
         </label>
-        <input type="file" id="fileInput" accept="application/pdf,.pdf" multiple hidden>
+        <input type="file" id="fileInput" multiple hidden>
       </header>
 
       <div class="lib-tools">
@@ -91,9 +91,9 @@
           <svg viewBox="0 0 200 140"><rect x="30" y="30" width="52" height="84" rx="4" class="ea1"/><rect x="74" y="20" width="56" height="96" rx="4" class="ea2"/><rect x="122" y="34" width="48" height="80" rx="4" class="ea3"/><rect x="20" y="114" width="160" height="6" rx="3" class="ea4"/></svg>
         </div>
         <h2>Sua estante está vazia</h2>
-        <p>Arraste um PDF para cá ou toque em <b>Adicionar PDF</b>. Livros com texto selecionável podem ser lidos em voz alta.</p>
+        <p>Arraste um livro para cá ou toque em <b>Adicionar livro</b>. Aceita PDF, EPUB, MOBI/AZW3 (Kindle sem DRM), DOCX, ODT, FB2, RTF, HTML, Markdown e TXT — todos podem ser lidos e ouvidos.</p>
       </div>
-      <div class="drop-hint" id="dropHint" hidden><div>Solte os PDFs para adicioná-los</div></div>
+      <div class="drop-hint" id="dropHint" hidden><div>Solte os livros para adicioná-los</div></div>
     </section>
 
     <!-- ============ Métricas ============ -->

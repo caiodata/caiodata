@@ -12,7 +12,7 @@ export const study = {
   /** Capítulos a partir dos títulos detectados; sem títulos, blocos de 10 páginas. */
   async chapters() {
     const { reader } = this.ctx;
-    const n = reader.pdf.numPages;
+    const n = reader.doc.numPages;
     const marks = [];
     for (let p = 1; p <= n; p++) {
       const paras = reader.cache[p]; if (!paras) continue;

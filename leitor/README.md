@@ -23,7 +23,7 @@ App web (PWA) para ler e ouvir livros em PDF, no celular e no computador.
 
 Os recursos de IA, Notion e ditado dependem do app aberto pelo Claude. O resto funciona em qualquer navegador.
 
-Funciona com qualquer PDF que tenha texto selecionável; PDFs digitalizados (só imagem) abrem no modo Original, mas não podem ser lidos em voz alta.
+Aceita **PDF, EPUB, MOBI/AZW/AZW3/PRC (Kindle sem DRM), DOCX, ODT, FB2, RTF, HTML, Markdown e TXT** (e qualquer arquivo de texto puro). Formatos que não são PDF são convertidos ao importar num livro de texto paginado (com capa, título, autor e capítulos) e funcionam com voz, anotações, IA e nuvem. PDFs com texto selecionável funcionam por completo; PDFs digitalizados (só imagem) abrem no modo Original, mas não podem ser lidos em voz alta.
 
 ## Rodar localmente
 ```
