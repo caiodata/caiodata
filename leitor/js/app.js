@@ -3,11 +3,16 @@ import { openPdf, readMeta, renderCover, renderPage, extractPage, chunkText, det
 import { Player, PIPER_VOICES } from './player.js';
 
 window.__inArtifact = !!(window.claude && typeof window.claude.use === 'function');
-const $ = (s, r = document) => r.querySelector(s);
-const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-const fmtMin = (s) => { const m = Math.round(s / 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0'); };
+import { $, $$, esc, uid, fmtMin, toast, modal, openSheet, closeSheet, saveFile, richText } from './ui.js';
+import * as ai from './ai.js';
+import { notes } from './notes.js';
+import { study } from './study.js';
+import * as habits from './habits.js';
+import { ambient, SCENES, GENRE_SCENE } from './ambient.js';
+import { focus } from './focus.js';
+import { initVoice, voiceAvailable, listenOnce, parse as parseVoice } from './voicecmd.js';
+const GENRES = ['Romance', 'Fantasia', 'Ficção científica', 'Suspense', 'Terror', 'Clássico', 'Poesia', 'Biografia', 'História', 'Negócios', 'Autoajuda', 'Ciência', 'Filosofia', 'Técnico', 'Infantil', 'Outro'];
+const STAR = '<svg viewBox="0 0 24 24"><path d="m12 17.3-6.2 3.7 1.6-7L2 9.2l7.1-.6L12 2l2.9 6.6 7.1.6-5.4 4.8 1.6 7z"/></svg>';
 
 const THEMES = [
   { key: 'light', name: 'Claro', bg: '#fbfaf7', ink: '#1f1e1c' },
@@ -53,33 +58,12 @@ document.addEventListener('click', (e) => {
   const f = e.target.closest('[data-font]'); if (f) { store.saveSettings({ font: f.dataset.font }); applyLook(); }
 });
 
-/* ---------------- avisos e diálogos ---------------- */
-let toastT;
-function toast(msg, ms = 3200) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), ms); }
-function modal({ title, html, actions }) {
-  return new Promise((res) => {
-    $('#modalTitle').textContent = title;
-    $('#modalBody').innerHTML = html || '';
-    $('#modalActions').innerHTML = (actions || []).map((a, i) => `<button class="btn glass ${a.primary ? 'primary' : ''} ${a.danger ? 'danger' : ''}" data-i="${i}">${esc(a.label)}</button>`).join('');
-    const m = $('#modal'); m.hidden = false;
-    const done = (v) => { m.hidden = true; m.onclick = null; document.removeEventListener('keydown', onKey); res(v); };
-    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); done(null); } };
-    document.addEventListener('keydown', onKey);
-    m.onclick = (e) => {
-      if (e.target === m) return done(null);
-      const b = e.target.closest('[data-i]'); if (b) done(actions[+b.dataset.i].value);
-      const mb = e.target.closest('[data-v]'); if (mb) done(mb.dataset.v);
-    };
-    setTimeout(() => ($('#modalBody input') || $('#modalActions button:last-child'))?.focus(), 30);
-  });
-}
-
 /* ---------------- rotas ---------------- */
 let curView = null;
 function route() {
   const h = (location.hash || '#biblioteca').slice(1);
   const isBook = h.startsWith('livro-');
-  const view = isBook ? 'leitor' : ['biblioteca', 'metricas', 'ajustes'].includes(h) ? h : 'biblioteca';
+  const view = isBook ? 'leitor' : ['biblioteca', 'descobrir', 'metricas', 'ajustes'].includes(h) ? h : 'biblioteca';
   for (const v of $$('.view')) v.hidden = v.id !== 'view-' + view;
   for (const a of $$('[data-view]')) a.classList.toggle('active', a.dataset.view === view);
   if (curView === 'leitor' && view !== 'leitor') reader.leave();
@@ -88,6 +72,8 @@ function route() {
   if (view === 'biblioteca') renderLibrary();
   if (view === 'metricas') renderStats();
   if (view === 'ajustes') renderSettings();
+  if (view === 'descobrir') renderDiscover();
+  if (view !== 'leitor') { closeSheet(); notes.closePopover?.(); if (focus.on) focus.exit(); }
   if (isBook) reader.open(h.slice(6));
   if (!isBook) window.scrollTo(0, 0);
 }
@@ -124,6 +110,7 @@ function renderLibrary() {
   const totalPages = all.reduce((n, b) => n + (b.pages || 0), 0);
   $('#libSummary').textContent = all.length ? `${all.length} ${all.length === 1 ? 'livro' : 'livros'} · ${totalPages.toLocaleString('pt-BR')} páginas no total` : 'Seus livros, prontos para ler ou ouvir.';
   $('#libEmpty').hidden = all.length > 0;
+  { const gp = habits.goalProgress(), g = habits.goal(); $('#goalChip').innerHTML = `${habits.ringSvg(gp.pct, 40, 5)}<span><b>${gp.done}/${gp.target} ${g.type === 'pages' ? 'pág.' : 'min'}</b>${gp.met ? 'Meta cumprida' : 'Meta de hoje'} · ${habits.streak()} ${habits.streak() === 1 ? 'dia seguido' : 'dias seguidos'}</span>`; }
   $('.lib-tools').hidden = all.length === 0;
 
   // continuar de onde parou
@@ -179,7 +166,10 @@ async function bookMenu(id) {
     html: `<p class="muted" style="margin-top:-6px">${b.pages} páginas · ${(b.size / 1048576).toFixed(1)} MB · ${b.assetId ? 'salvo na nuvem' : 'salvo neste aparelho'}</p>
       <div class="menu-list">
         <button class="btn glass" data-v="open">Abrir</button>
-        <button class="btn glass" data-v="edit">Editar título e autor</button>
+        <button class="btn glass" data-v="edit">Editar título, autor e gênero</button>
+        <button class="btn glass" data-v="rate">${b.rating ? 'Sua nota: ' + '★'.repeat(b.rating) : 'Avaliar livro'}</button>
+        <button class="btn glass" data-v="sample">Amostra: 1º capítulo</button>
+        <button class="btn glass" data-v="notes">Anotações (Notion / PDF)</button>
         <button class="btn glass" data-v="fav">${b.fav ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}</button>
         <button class="btn glass" data-v="done">${b.finished ? 'Marcar como não concluído' : 'Marcar como concluído'}</button>
         <button class="btn glass" data-v="reset">Recomeçar do início</button>
@@ -189,11 +179,14 @@ async function bookMenu(id) {
   });
   if (v === 'open') location.hash = '#livro-' + id;
   if (v === 'fav') { b.fav = !b.fav; await store.saveBook(b); }
-  if (v === 'done') { b.finished = !b.finished; await store.saveBook(b); }
+  if (v === 'done') { b.finished = !b.finished; b.finishedAt = b.finished ? Date.now() : null; await store.saveBook(b); if (b.finished) rateBook(b); }
+  if (v === 'rate') await rateBook(b);
+  if (v === 'sample') openSample(b.id, 'read');
+  if (v === 'notes') exportMenu([b.id]);
   if (v === 'reset') { b.progress = { page: 1, para: 0, chunk: 0, at: Date.now() }; b.finished = false; await store.saveBook(b); }
   if (v === 'edit') {
-    const r = await modal({ title: 'Editar livro', html: `<label for="edT">Título</label><input type="text" id="edT" value="${esc(b.title)}"><label for="edA">Autor</label><input type="text" id="edA" value="${esc(b.author || '')}">`, actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', primary: true }] });
-    if (r === 'ok') { b.title = $('#edT').value.trim() || b.title; b.author = $('#edA').value.trim(); await store.saveBook(b); }
+    const r = await modal({ title: 'Editar livro', html: `<label for="edT">Título</label><input type="text" id="edT" value="${esc(b.title)}"><label for="edA">Autor</label><input type="text" id="edA" value="${esc(b.author || '')}"><label for="edG">Gênero</label><select id="edG" class="glass select" style="width:100%"><option value="">Sem gênero</option>${GENRES.map((g) => `<option ${g === b.genre ? 'selected' : ''}>${g}</option>`).join('')}</select>`, actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', primary: true }] });
+    if (r === 'ok') { b.title = $('#edT').value.trim() || b.title; b.author = $('#edA').value.trim(); b.genre = $('#edG').value || null; await store.saveBook(b); }
   }
   if (v === 'del') {
     const ok = await modal({ title: 'Excluir livro?', html: `<p>“${esc(b.title)}” sai da biblioteca${b.assetId ? ' e da nuvem' : ''}. As métricas já registradas continuam.</p>`, actions: [{ label: 'Cancelar', value: null }, { label: 'Excluir', value: 'ok', danger: true }] });
@@ -233,6 +226,7 @@ async function importFiles(files) {
       await store.saveBook(b);
       const where = await store.putFile(b, new Blob([buf], { type: 'application/pdf' }));
       bar.style.width = '100%';
+      if (ai.aiAvailable() && b.hasText) ai.classify(b.title, b.author, sample).then((r) => { if (r && GENRES.includes(r.genre)) { b.genre = r.genre; store.saveBook(b); if (curView === 'biblioteca') renderLibrary(); } }).catch(() => {});
       added++;
       if (where === 'local:too_large') toast(`“${b.title}” tem mais de 20 MB: ficou salvo só neste aparelho.`, 5000);
       else if (!b.hasText) toast(`“${b.title}” parece ser digitalizado (sem texto). Dá para ver no modo Original, mas não ouvir.`, 6000);
@@ -287,13 +281,26 @@ const reader = {
     player.pos = { page: pos.page || 1, para: pos.para || 0, chunk: pos.chunk || 0 };
     this.setMode(b.hasText === false ? 'pdf' : (S().lastMode === 'pdf' ? 'pdf' : 'text'), true);
     $('#pgSlider').max = this.pdf.numPages;
+    await notes.load(b.id);
+    this.allowAhead = false;
     await this.show(player.pos.page);
+    this.goTo(player.pos, true);
     this.updateMeta();
+    if (S().ambientAuto && b.genre && GENRE_SCENE[b.genre] && ambient.scene) ambient.play(GENRE_SCENE[b.genre]);
     player.setMeta({ title: b.title, author: b.author, cover: b.cover, page: player.pos.page });
     this.extractAll(b);
     if (this.autoplay) { this.autoplay = false; player.play(); }
   },
-  leave() { document.body.style.overflow = ''; $('#typePanel').hidden = true; closeMenus(); this.flushRead(); },
+  leave() { document.body.style.overflow = ''; $('#typePanel').hidden = true; closeMenus(); notes.closePopover(); this.sampleEnd = null; this.flushRead(); },
+  /** Vai até um trecho e o destaca brevemente (sincroniza leitura ↔ áudio). */
+  async goTo(pos, quiet) {
+    if (pos.page !== this.page) await this.show(pos.page);
+    if (player.state === 'idle' || player.state === 'paused') { if (player.state === 'paused') player.stop(); player.pos = { ...pos }; }
+    const s = $(`#pageText .s[data-k="${pos.para}.${pos.chunk}"]`);
+    if (s && this.mode === 'text' && (pos.para || pos.chunk || !quiet)) { s.scrollIntoView({ block: 'center' }); s.classList.add('flash'); setTimeout(() => s.classList.remove('flash'), 1600); }
+    closeSheet();
+  },
+  furthest() { return Math.max(this.book?.furthest || 1, this.page || 1, player.pos.page || 1); },
 
   async getPage(n) {
     if (!this.pdf || n < 1 || n > this.pdf.numPages) return [];
@@ -346,7 +353,7 @@ const reader = {
       if (player.pos.page !== n) player.pos = { page: n, para: 0, chunk: 0 };
     }
     this.saveProgress();
-    if (n === this.pdf.numPages && this.book && !this.book.finished) { this.book.finished = true; store.saveBook(this.book, { soon: true }); }
+    if (n === this.pdf.numPages && this.book && !this.book.finished && !this.sampleEnd) { this.book.finished = true; this.book.finishedAt = Date.now(); store.saveBook(this.book, { soon: true }); }
   },
   async renderText(n) {
     const paras = await this.getPage(n);
@@ -357,7 +364,10 @@ const reader = {
     } else {
       el.innerHTML = `<span class="pg-num">${n}</span>` + paras.map((p, i) => `<p class="${p.h ? 'h' : ''}">${p.c.map((c, j) => `<span class="s" data-k="${i}.${j}">${esc(c)}</span>`).join('')}</p>`).join('');
     }
+    if (this.sampleEnd) el.insertAdjacentHTML('afterbegin', `<div class="sample-banner glass-sheet"><span>Amostra grátis · 1º capítulo (até a p. ${this.sampleEnd})</span><button class="chip glass" id="sampleExit">Ler o livro todo</button></div>`);
+    if (this.sampleEnd && n > this.sampleEnd) { el.innerHTML = `<div class="notext"><h2>Fim da amostra</h2><p>Gostou? Continue lendo de onde parou.</p><button class="btn glass primary" id="sampleExit">Continuar o livro</button></div>`; }
     $('#rScroll').scrollTop = 0;
+    notes.decorate();
     this.highlight(false);
   },
   async renderPdf() {
@@ -382,6 +392,7 @@ const reader = {
     if (!this.book) return;
     const p = player.state === 'idle' && player.pos.page !== this.page ? { page: this.page, para: 0, chunk: 0 } : player.pos;
     this.book.progress = { ...p, at: Date.now() };
+    this.book.furthest = Math.max(this.book.furthest || 1, p.page || 1);
     store.saveBook(this.book, { soon: true });
   },
   updateMeta() {
@@ -437,12 +448,38 @@ $('#alLeft').onclick = () => { store.saveSettings({ align: 'left' }); applyLook(
 $('#alJust').onclick = () => { store.saveSettings({ align: 'justify' }); applyLook(); };
 
 $('#pageText').addEventListener('click', (e) => {
-  const s = e.target.closest('.s'); if (!s) return;
-  const [para, chunk] = s.dataset.k.split('.').map(Number);
-  const pos = { page: reader.page, para, chunk };
-  if (player.state === 'playing' || player.state === 'loading') player.jump(pos);
-  else { player.pos = pos; reader.marked = true; reader.highlight(false); reader.saveProgress(); status('Toque em ▶ para ouvir a partir daqui'); }
+  if (e.target.closest('#sampleExit')) { reader.sampleEnd = null; player.setSleep(null); reader.show(reader.page); return; }
+  if (!e.target.closest('.s')) { notes.closePopover(); return; }
+  e.stopPropagation();
+  notes.openPopover(e);
 });
+// seleção de vários trechos (arrastar no computador, toque longo no celular)
+let selT;
+document.addEventListener('selectionchange', () => {
+  clearTimeout(selT);
+  selT = setTimeout(() => {
+    const sel = window.getSelection();
+    if (curView !== 'leitor' || !sel || sel.isCollapsed || !$('#pageText').contains(sel.anchorNode)) return;
+    if (sel.toString().trim().length < 2) return;
+    notes.openPopover({ target: sel.anchorNode.parentElement, clientX: 0, clientY: 0 });
+  }, 650);
+});
+document.addEventListener('click', (e) => { if (!e.target.isConnected) return; if (!$('#pop').hidden && !e.target.closest('#pop,#pageText .s')) notes.closePopover(); if (!$('#toolsMenu').hidden && !e.target.closest('#toolsMenu,#rTools')) $('#toolsMenu').hidden = true; });
+$('#rScroll').addEventListener('scroll', () => {
+  if (!$('#pop').hidden && innerWidth >= 600) notes.closePopover();
+  // sincronização leitura → áudio: com o áudio parado, o ponto de partida acompanha o que está na tela
+  clearTimeout(reader.scrollT);
+  reader.scrollT = setTimeout(() => {
+    if (reader.mode !== 'text' || player.state !== 'idle' || !reader.book) return;
+    const top = $('#rScroll').getBoundingClientRect().top + 90;
+    const s = $$('#pageText .s').find((x) => x.getBoundingClientRect().bottom > top);
+    if (!s) return;
+    const [para, chunk] = s.dataset.k.split('.').map(Number);
+    if ($('#rScroll').scrollTop < 40) return;
+    player.pos = { page: reader.page, para, chunk };
+    reader.saveProgress();
+  }, 500);
+}, { passive: true });
 
 // teclado e gestos
 document.addEventListener('keydown', (e) => {
@@ -451,6 +488,8 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); reader.show(reader.page - 1); }
   else if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); player.toggle(); }
   else if (e.key === 'Escape' && !$('#typePanel').hidden) { e.preventDefault(); $('#typePanel').hidden = true; }
+  else if (e.key === 'Escape' && !$('#pop').hidden) { e.preventDefault(); notes.closePopover(); }
+  else if (e.key === 'Escape' && !$('#sheet').hidden) { e.preventDefault(); closeSheet(); }
 });
 let touch = null;
 $('#rScroll').addEventListener('touchstart', (e) => { const t = e.touches[0]; touch = { x: t.clientX, y: t.clientY, at: Date.now() }; }, { passive: true });
@@ -484,6 +523,7 @@ player.on('state', ({ state, msg }) => {
   else if (state === 'paused') status('Pausado');
   else status(typeof msg === 'string' ? msg : '');
   reader.highlight(false);
+  ambient.duck(state === 'playing');
   if (curView === 'biblioteca') renderLibrary();
 });
 player.on('pos', (pos) => {
@@ -494,7 +534,8 @@ player.on('pos', (pos) => {
   clearTimeout(reader.posT); reader.posT = setTimeout(() => reader.saveProgress(), 1500);
 });
 player.on('listen', (secs) => { if (reader.book) store.addListen(reader.book.id, secs); });
-player.on('end', () => { status('Fim do livro'); if (reader.book) { reader.book.finished = true; store.saveBook(reader.book); } });
+player.on('end', () => { status('Fim do livro'); if (reader.book && !reader.book.finished) { reader.book.finished = true; reader.book.finishedAt = Date.now(); store.saveBook(reader.book); toast('Você terminou o livro! Que tal avaliá-lo?', 5000); } });
+player.on('sample-end', () => { status('Fim da amostra'); toast('Fim da amostra do 1º capítulo.', 4000); });
 player.on('error', (m) => { status(''); toast(typeof m === 'string' ? m : 'Erro na leitura em voz alta', 6000); });
 player.on('download', (m) => {
   if (m.phase === 'init') return status('Carregando a voz neural…');
@@ -502,7 +543,7 @@ player.on('download', (m) => {
   status(`Baixando voz neural ${p ? p + '%' : (m.loaded / 1048576).toFixed(0) + ' MB'} — só na primeira vez`);
 });
 player.on('sleep', (s) => {
-  $('#sleepLbl').textContent = !s ? 'Timer' : s.type === 'page' ? 'Fim da pág.' : Math.ceil(s.left / 60000) + ' min';
+  $('#sleepLbl').textContent = !s ? 'Timer' : s.type === 'page' ? 'Fim da pág.' : s.type === 'until' ? 'Amostra' : Math.ceil(s.left / 60000) + ' min';
   $('#sleepBtn').classList.toggle('active', !!s);
 });
 
@@ -640,7 +681,7 @@ function renderStats() {
     [Math.round(w.l / 60), 'minutos ouvidos', delta(w.l, prev.l)],
     [w.p, w.p === 1 ? 'página lida' : 'páginas lidas', delta(w.p, prev.p)],
     [Math.round(w.r / 60), 'minutos lendo', delta(w.r, prev.r)],
-    [streak(), 'dias seguidos', `<em>${done} ${done === 1 ? 'livro concluído' : 'livros concluídos'}</em>`],
+    [habits.streak(), 'dias seguidos na meta', `<em>${done} ${done === 1 ? 'livro concluído' : 'livros concluídos'}</em>`],
   ].map(([v, l, dl]) => `<div class="kpi"><b>${v.toLocaleString('pt-BR')}</b><span>${l}</span>${dl}</div>`).join('');
   const today = dayKey();
   const bars = (key, fmt) => {
@@ -673,13 +714,183 @@ function renderStats() {
     cells.push(`<i title="${x.d.toLocaleDateString('pt-BR')}: ${fmtMin(x.v)}" style="${a ? `background:color-mix(in srgb,var(--bar1) ${Math.round(a * 100)}%,transparent)` : ''}"></i>`);
   }
   $('#heat').innerHTML = cells.join('');
+  renderHabits();
 }
+async function renderHabits() {
+  // meta diária
+  const g = habits.goal(), gp = habits.goalProgress();
+  $('#goalBox').innerHTML = `${habits.ringSvg(gp.pct, 110, 10)}<div class="gb"><b>${gp.done} / ${gp.target} ${g.type === 'pages' ? 'páginas' : 'min'}</b>
+    <p>${gp.met ? 'Meta de hoje cumprida!' : `Faltam ${gp.target - gp.done} ${g.type === 'pages' ? 'páginas' : 'minutos'} hoje`} · sequência de ${habits.streak()} ${habits.streak() === 1 ? 'dia' : 'dias'} (recorde: ${habits.bestStreak()})</p>
+    <div class="goal-set"><label class="muted" for="goalVal">Meta</label><input id="goalVal" type="number" min="1" max="1000" value="${g.value}"><select id="goalType" class="glass select"><option value="minutes" ${g.type === 'minutes' ? 'selected' : ''}>minutos/dia</option><option value="pages" ${g.type === 'pages' ? 'selected' : ''}>páginas/dia</option></select></div></div>`;
+  const saveGoal = () => { const v = Math.max(1, Math.min(1000, +$('#goalVal').value || 20)); store.saveSettings({ goal: { type: $('#goalType').value, value: v } }); renderHabits(); };
+  $('#goalVal').onchange = saveGoal; $('#goalType').onchange = saveGoal;
+  // ritmo e gêneros
+  const pc = habits.pace();
+  const cur = [...store.books.values()].filter((b) => !b.finished && b.lastOpenedAt).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
+  const left = cur ? cur.pages - (cur.progress?.page || 1) : 0;
+  $('#paceBox').innerHTML = `<div class="pace"><div><b>${pc.pph ? Math.round(pc.pph) : '—'}</b><span>páginas por hora</span></div><div><b>${Math.round(pc.minsPerDay)} min</b><span>média por dia (28 dias)</span></div></div>
+    ${cur && pc.pph ? `<p class="hint" style="margin:-6px 0 14px">No seu ritmo, faltam cerca de <b>${fmtMin(left / pc.pph * 3600)}</b> para terminar “${esc(cur.title)}”.</p>` : ''}`;
+  $('#genreBox').innerHTML = habits.genresHtml(habits.totals());
+  // desafios e conquistas
+  $('#chalBox').innerHTML = habits.challengesHtml(habits.challenges());
+  const all = await store.allNotes(); const flat = Object.values(all).flat();
+  $('#achBox').innerHTML = habits.achievementsHtml(habits.achievements({ total: flat.length, quote: flat.filter((n) => n.type === 'quote').length }));
+  // retrospectiva
+  const years = [...new Set([new Date().getFullYear(), ...Object.keys(store.stats.days).map((k) => +k.slice(0, 4))])].sort((a, b) => b - a);
+  const ys = $('#yearSel'); const sel = +ys.value || years[0];
+  ys.innerHTML = years.map((y) => `<option ${y === sel ? 'selected' : ''}>${y}</option>`).join('');
+  ys.onchange = () => renderHabits();
+  $('#retroBox').innerHTML = habits.retrospective(sel, flat.filter((n) => new Date(n.at).getFullYear() === sel).length);
+}
+$('#chalBox').addEventListener('click', async (e) => {
+  if (!e.target.closest('[data-edit-year]')) return;
+  const r = await modal({ title: 'Desafio do ano', html: `<label for="yg">Quantos livros você quer concluir em ${new Date().getFullYear()}?</label><input type="text" inputmode="numeric" id="yg" value="${store.settings.yearGoal || 12}">`, actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', primary: true }] });
+  if (r === 'ok') { store.saveSettings({ yearGoal: Math.max(1, Math.min(365, parseInt($('#yg').value) || 12)) }); renderHabits(); }
+});
 $('#weekPrev').onclick = () => { weekOff--; renderStats(); };
 $('#weekNext').onclick = () => { if (weekOff < 0) { weekOff++; renderStats(); } };
 
+
+/* ---------------- avaliações ---------------- */
+async function rateBook(b) {
+  let val = b.rating || 0;
+  const p = modal({ title: 'Sua nota para “' + b.title + '”', html: `<div class="stars" id="stars">${[1, 2, 3, 4, 5].map((i) => `<button data-star="${i}" class="${i <= val ? 'on' : ''}" aria-label="${i} estrela${i > 1 ? 's' : ''}">${STAR}</button>`).join('')}</div><p class="hint">As notas melhoram suas recomendações em Descobrir.</p>`, actions: [{ label: 'Agora não', value: null }, { label: 'Salvar', value: 'ok', primary: true }] });
+  $('#stars').onclick = (e) => { const x = e.target.closest('[data-star]'); if (!x) return; val = +x.dataset.star; $$('#stars button').forEach((y) => y.classList.toggle('on', +y.dataset.star <= val)); };
+  if ((await p) === 'ok' && val) { b.rating = val; await store.saveBook(b); toast('Avaliação salva'); }
+}
+
+/* ---------------- exportação de anotações ---------------- */
+async function exportMenu(ids) {
+  const v = await modal({ title: 'Exportar anotações', html: `<div class="menu-list"><button class="btn glass" data-v="notion">Notion (nova página)</button><button class="btn glass" data-v="pdf">PDF</button><button class="btn glass" data-v="md">Copiar em Markdown</button></div>`, actions: [{ label: 'Fechar', value: null }] });
+  if (v) notes.exportAs(v, ids);
+}
+
+/* ---------------- amostra do 1º capítulo ---------------- */
+async function openSample(id, mode) {
+  location.hash = '#livro-' + id;
+  // espera o leitor abrir o livro
+  for (let i = 0; i < 100 && !(reader.book?.id === id && reader.pdf); i++) await new Promise((r) => setTimeout(r, 100));
+  if (!reader.pdf) return;
+  for (let p = 1; p <= Math.min(reader.pdf.numPages, 40); p++) await reader.getPage(p);
+  const chs = await study.chapters();
+  const first = chs.find((c) => c.title !== 'Início' && c.end - c.start >= 0) || chs[0];
+  reader.sampleEnd = Math.max(first.end, Math.min(reader.pdf.numPages, 3));
+  const startPage = first.start || 1;
+  await reader.show(startPage);
+  player.pos = { page: startPage, para: 0, chunk: 0 };
+  player.setSleep({ type: 'until', page: reader.sampleEnd });
+  if (mode === 'listen') player.play();
+}
+
+/* ---------------- descobrir ---------------- */
+let recs = null;
+function renderDiscover() {
+  const unread = [...store.books.values()].filter((b) => b.hasText !== false && !(b.progress && (b.progress.page > 1 || b.progress.para > 0)) && !b.finished);
+  $('#sampleBox').innerHTML = unread.length ? `<div class="samples">${unread.map((b) => `<div class="smp"><div class="th">${b.cover ? `<img src="${esc(b.cover)}" alt="">` : ''}</div><div><b>${esc(b.title)}</b><div class="muted" style="font-size:13.5px">${esc(b.author || '')} ${b.genre ? '· ' + esc(b.genre) : ''}</div></div><div class="acts"><button class="btn glass sm" data-smp="read" data-id="${esc(b.id)}">Ler</button><button class="btn glass primary sm" data-smp="listen" data-id="${esc(b.id)}">Ouvir</button></div></div>`).join('')}</div>`
+    : '<p class="muted">Todos os seus livros já foram começados. Adicione um PDF novo para experimentar o primeiro capítulo.</p>';
+  $('#recBtn').hidden = !ai.aiAvailable() && !window.__inArtifact;
+  if (!recs) $('#recBox').innerHTML = ai.aiAvailable() ? `<div class="card"><p class="muted" style="margin:0">Toque em <b>Recomendar livros</b>: o Claude analisa seus livros, gêneros e notas para sugerir os próximos.${store.books.size < 2 ? ' Avalie alguns livros para recomendações melhores.' : ''}</p></div>` : `<div class="card"><p class="muted" style="margin:0">${esc(ai.NO_AI)}</p></div>`;
+}
+$('#sampleBox').addEventListener('click', (e) => { const b = e.target.closest('[data-smp]'); if (b) openSample(b.dataset.id, b.dataset.smp); });
+$('#recBtn').onclick = async () => {
+  if (!ai.aiAvailable()) { toast(ai.NO_AI, 6000); return; }
+  const hist = [...store.books.values()].map((b) => `- ${b.title}${b.author ? ' — ' + b.author : ''}${b.genre ? ' [' + b.genre + ']' : ''}${b.rating ? ' nota ' + b.rating : ''}${b.finished ? ' (concluído)' : b.progress?.page > 1 ? ' (lendo)' : ''}`).join('\n') || '(biblioteca vazia — sugira clássicos variados)';
+  $('#recBox').innerHTML = '<div class="card"><p class="muted thinking" style="margin:0">Analisando seu histórico…</p></div>';
+  $('#recBtn').disabled = true;
+  try {
+    const list = await ai.recommend(hist);
+    recs = (Array.isArray(list) ? list : []).filter((r) => r && r.title);
+    $('#recBox').innerHTML = `<div class="recs">${recs.map((r) => {
+      const q = encodeURIComponent(r.title + ' ' + (r.author || ''));
+      return `<div class="rec"><span class="g">${esc(r.genre || '')}</span><h4>${esc(r.title)}</h4><span class="a">${esc(r.author || '')}</span><p>${esc(r.why || '')}</p>
+        ${r.public_domain ? '<span class="pd">Domínio público — edição gratuita</span>' : ''}
+        <div class="acts"><a class="btn glass sm" href="https://openlibrary.org/search?q=${q}" target="_blank" rel="noopener">Ver amostra</a>${r.public_domain ? `<a class="btn glass sm" href="https://www.gutenberg.org/ebooks/search/?query=${q}" target="_blank" rel="noopener">Baixar grátis</a>` : ''}</div></div>`;
+    }).join('')}</div><p class="hint">Baixe o PDF e adicione-o na Biblioteca: aí dá para ler ou ouvir o 1º capítulo como amostra.</p>`;
+  } catch (e) { $('#recBox').innerHTML = `<div class="card"><p class="muted" style="margin:0">${esc(ai.errText(e))}</p></div>`; }
+  $('#recBtn').disabled = false;
+};
+
+/* ---------------- ferramentas do leitor ---------------- */
+$('#rAI').onclick = () => { closeMenus(); study.open('ask'); };
+$('#rTools').onclick = (e) => { e.stopPropagation(); closeMenus(); $('#typePanel').hidden = true; $('#modeToolLbl').textContent = reader.mode === 'text' ? 'Ver página original' : 'Ver como texto'; $('#toolsMenu').hidden = !$('#toolsMenu').hidden; };
+$('#toolsMenu').onclick = (e) => {
+  const b = e.target.closest('[data-tool]'); if (!b) return;
+  $('#toolsMenu').hidden = true;
+  const t = b.dataset.tool;
+  if (t === 'notes') notes.panel();
+  if (t === 'summary') study.open('summary');
+  if (t === 'ask') study.open('ask');
+  if (t === 'study') study.open('guide');
+  if (t === 'ambient') ambientPanel();
+  if (t === 'focus') focus.on ? focus.exit() : focus.enter();
+  if (t === 'mode') reader.setMode(reader.mode === 'text' ? 'pdf' : 'text');
+};
+$('#sheetClose').onclick = () => closeSheet();
+$('#pomoGo').onclick = () => focus.toggleTimer();
+$('#pomoReset').onclick = () => focus.reset();
+$('#focusExit').onclick = () => focus.exit();
+
+function ambientPanel() {
+  const body = openSheet('Som ambiente');
+  const draw = () => {
+    const s = S();
+    const g = reader.book?.genre;
+    body.innerHTML = `<p class="muted" style="margin-top:0">Sons gerados na hora, sem download. Ficam mais baixos enquanto a voz lê.</p>
+      <div class="scene-list">${SCENES.map((x) => `<button data-scene="${x.key}" class="${ambient.scene === x.key ? 'active' : ''}">${esc(x.name)}${g && GENRE_SCENE[g] === x.key ? '<br><small class="muted">combina com ' + esc(g.toLowerCase()) + '</small>' : ''}</button>`).join('')}</div>
+      <div class="row-field"><label for="ambVol">Volume</label><input type="range" id="ambVol" min="0" max="1" step="0.02" value="${ambient.volume}"></div>
+      <label class="engine" style="grid-template-columns:auto 1fr"><input type="checkbox" id="ambAuto" ${s.ambientAuto ? 'checked' : ''}><b>Trilha automática pelo gênero</b><small>Ao abrir um livro com o som ligado, troca para a trilha do gênero.</small></label>
+      <div style="margin-top:14px"><button class="btn glass" id="ambOff" ${ambient.scene ? '' : 'disabled'}>Desligar som</button></div>`;
+  };
+  draw();
+  body.onclick = (e) => {
+    const b = e.target.closest('[data-scene]'); if (b) { ambient.play(b.dataset.scene); draw(); }
+    if (e.target.closest('#ambOff')) { ambient.stop(); draw(); }
+  };
+  body.oninput = (e) => { if (e.target.id === 'ambVol') ambient.setVolume(+e.target.value); };
+  body.onchange = (e) => { if (e.target.id === 'ambAuto') store.saveSettings({ ambientAuto: e.target.checked }); };
+}
+
+/* ---------------- marcadores (botão e voz) ---------------- */
+$('#bmBtn').onclick = async () => { if (!reader.book) return; await notes.bookmarkHere(); toast('Trecho salvo nos marcadores'); };
+$('#micBtn').onclick = () => {
+  if (!reader.book) return;
+  const was = player.state === 'playing';
+  if (was) player.pause();
+  const btn = $('#micBtn'); btn.classList.add('listening');
+  status('Ouvindo… diga “salvar esse trecho” ou “nota: …”');
+  const lang = reader.book.lang === 'en' ? 'en-US' : reader.book.lang === 'es' ? 'es-ES' : 'pt-BR';
+  listenOnce(lang, (t) => status('“' + t + '”')).then(async (text) => {
+    btn.classList.remove('listening');
+    if (!text) { status('Não ouvi nada.'); }
+    else {
+      const cmd = parseVoice(text);
+      await notes.bookmarkHere(cmd.note, true);
+      status(cmd.kind === 'note' ? 'Nota de voz salva' : 'Trecho salvo por voz');
+      toast(cmd.note ? `Salvo: “${cmd.note}”` : 'Trecho salvo nos marcadores');
+    }
+    if (was) setTimeout(() => player.play(), 400);
+  }).catch((e) => { btn.classList.remove('listening'); status(''); toast(e.code === 'not_granted' ? 'Microfone não permitido.' : (e.message || 'Comando de voz indisponível'), 5000); if (was) player.play(); });
+};
+
+/* ---------------- falar um texto avulso (ex.: resumo) ---------------- */
+let sidePlayer = null;
+function speakText(text) {
+  player.pause();
+  if (sidePlayer) sidePlayer.stop();
+  const paras = text.split(/\n+/).map((t) => t.replace(/^[-•]\s*/, '').trim()).filter(Boolean).map((t) => ({ t, c: [t.slice(0, 1800)] }));
+  sidePlayer = new Player({ getPage: async (n) => (n === 1 ? paras : []), pageCount: () => 1, audio: $('#audioEl'), keepAlive: null });
+  if (player.engines.claude) sidePlayer.attachClaude(player.engines.claude.t);
+  sidePlayer.engineName = player.engineName; sidePlayer.lang = 'pt'; sidePlayer.voiceKey = player.lang === 'pt' ? player.voiceKey : null; sidePlayer.rate = player.rate;
+  sidePlayer.on('error', (m) => toast(typeof m === 'string' ? m : 'Falha ao ler o resumo'));
+  sidePlayer.on('state', ({ state }) => status(state === 'playing' ? 'Lendo o resumo…' : state === 'loading' ? 'Preparando…' : ''));
+  sidePlayer.play();
+}
+
+window.addEventListener('offline', () => toast('Sem internet: seus livros salvos neste aparelho continuam disponíveis.', 5000));
+
 /* ---------------- início ---------------- */
 function syncBadge() {
-  $('#syncState').innerHTML = store.cloudOn ? '<i class="on"></i>Sincronizado na nuvem' : (window.__inArtifact ? '<i></i>Conectando à nuvem…' : '<i></i>Salvo neste aparelho');
+  $('#syncState').innerHTML = store.cloudOn ? '<i class="on"></i>Sincronizado na nuvem' : (window.__inArtifact && !store.cloudChecked ? '<i></i>Conectando à nuvem…' : '<i></i>Salvo neste aparelho');
 }
 store.onChange = (what) => {
   syncBadge();
@@ -696,8 +907,12 @@ store.onChange = (what) => {
   applyLook();
   syncBadge();
   syncVoicePrefs();
+  notes.ctx = { reader, player };
+  study.ctx = { reader, notes, speakText };
   route();
   store._booting = false;
+  ai.initAI().then(() => { if (curView === 'descobrir') renderDiscover(); });
+  initVoice().then(() => { $('#micBtn').hidden = !voiceAvailable(); });
   if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => { if (curView === 'ajustes') renderSettings(); };
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (!S().theme) applyLook(); });
   if (window.__inArtifact) {

@@ -4,15 +4,15 @@
 
 const DB_NAME = 'folha';
 let idb = null;
-const mem = { books: new Map(), files: new Map(), texts: new Map(), kv: new Map() };
+const mem = { books: new Map(), files: new Map(), texts: new Map(), kv: new Map(), notes: new Map() };
 
 function openIdb() {
   return new Promise((res) => {
     try {
-      const r = indexedDB.open(DB_NAME, 1);
+      const r = indexedDB.open(DB_NAME, 2);
       r.onupgradeneeded = () => {
         const d = r.result;
-        for (const s of ['books', 'files', 'texts', 'kv']) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s);
+        for (const s of ['books', 'files', 'texts', 'kv', 'notes']) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s);
       };
       r.onsuccess = () => res(r.result);
       r.onerror = () => res(null);
@@ -73,6 +73,12 @@ async function initCloud() {
 }
 const userDoc = (name) => cloud.db.doc(`data/users/${cloud.uid}/${name}`);
 const bookCol = () => cloud.db.doc(`data/users/${cloud.uid}/profile`).collection('books');
+const notesCol = () => cloud.db.doc(`data/users/${cloud.uid}/profile`).collection('notes');
+function mergeNotes(a = [], b = []) {
+  const m = new Map();
+  for (const n of [...a, ...b]) { const o = m.get(n.id); if (!o || (n.at || 0) > (o.at || 0)) m.set(n.id, n); }
+  return [...m.values()].sort((x, y) => (x.page - y.page) || (x.para - y.para) || (x.chunk - y.chunk));
+}
 
 /* ---------------- API ---------------- */
 export const store = {
@@ -93,6 +99,7 @@ export const store = {
   },
 
   async _attachCloud(c) {
+    this.cloudChecked = true;
     if (!c) { this.onChange && this.onChange('cloud'); return; }
     cloud = c; this.cloudOn = true; this.canUpload = !!c.assets;
     try {
@@ -115,6 +122,16 @@ export const store = {
         if (gone.has(lb.id)) { this.books.delete(lb.id); local.del('books', lb.id); local.del('files', lb.id); continue; }
         if (!seen.has(lb.id)) this._pushBook(lb, true);
       }
+      try {
+        const ns = await notesCol().get();
+        for (const d of ns.docs) {
+          const body = d.data(); if (!body) continue;
+          const loc = (await local.get('notes', d.id)) || [];
+          const merged = mergeNotes(loc, body.items || []);
+          await local.put('notes', d.id, merged);
+          if (merged.length !== (body.items || []).length) this._pushNotes(d.id, merged);
+        }
+      } catch (e) { console.warn('notas', e); }
       const st = await userDoc('stats').get();
       if (st.exists) { this.stats = mergeStats(this.stats, st.data()); await local.put('kv', 'stats', this.stats); }
     } catch (e) { console.warn('nuvem', e); }
@@ -151,7 +168,7 @@ export const store = {
   async deleteBook(id) {
     const b = this.books.get(id);
     this.books.delete(id);
-    await local.del('books', id); await local.del('files', id); await local.del('texts', id);
+    await local.del('books', id); await local.del('files', id); await local.del('texts', id); await local.del('notes', id);
     this.saveSettings({ deletedIds: [...(this.settings.deletedIds || []), id].slice(-500) });
     if (cloud) {
       serial('book:' + id, () => bookCol().doc(id).delete().catch(() => {}));
@@ -185,6 +202,29 @@ export const store = {
     return null;
   },
 
+  /* anotações por livro: destaques, notas, citações e marcadores (itens com del:true são exclusões) */
+  async getNotes(bookId) { return ((await local.get('notes', bookId)) || []); },
+  async saveNotes(bookId, items) {
+    await local.put('notes', bookId, items);
+    this._pushNotes(bookId, items);
+    this.onChange && this.onChange('notes');
+  },
+  _pushNotes(bookId, items) {
+    if (!cloud) return;
+    debounce('notes:' + bookId, 1500, () => serial('notes:' + bookId, async () => {
+      try {
+        const cur = await notesCol().doc(bookId).get();
+        const merged = mergeNotes(cur.exists ? cur.data().items : [], items);
+        await notesCol().doc(bookId).set({ items: JSON.parse(JSON.stringify(merged)) });
+      } catch (e) { console.warn('sync notas', e); }
+    }));
+  },
+  async allNotes() {
+    const out = {};
+    for (const b of this.books.values()) { const n = (await this.getNotes(b.id)).filter((x) => !x.del); if (n.length) out[b.id] = n; }
+    return out;
+  },
+
   getText: (id) => local.get('texts', id),
   putText: (id, v) => local.put('texts', id, v).catch(() => {}),
 
@@ -198,8 +238,10 @@ export const store = {
   },
 
   /* métricas: days[YYYY-MM-DD].b[bookId] = {l: segundos ouvidos, r: segundos lendo, p: [páginas]} */
-  addListen(bookId, secs) { const d = dayRec(this.stats, bookId); d.l = Math.round(((d.l || 0) + secs) * 10) / 10; this._statsDirty(); },
-  addRead(bookId, secs) { const d = dayRec(this.stats, bookId); d.r = Math.round(((d.r || 0) + secs) * 10) / 10; this._statsDirty(); },
+  addListen(bookId, secs) { const d = dayRec(this.stats, bookId); d.l = Math.round(((d.l || 0) + secs) * 10) / 10; this._hour(); this._statsDirty(); },
+  addRead(bookId, secs) { const d = dayRec(this.stats, bookId); d.r = Math.round(((d.r || 0) + secs) * 10) / 10; this._hour(); this._statsDirty(); },
+  _hour() { const h = new Date().getHours(); const day = this.stats.days[dayKey()]; day.h = day.h || {}; day.h[h] = (day.h[h] || 0) + 1; },
+  addPomodoro() { const k = dayKey(); const day = this.stats.days[k] = this.stats.days[k] || { b: {} }; day.pomo = (day.pomo || 0) + 1; this._statsDirty(); },
   addPage(bookId, page) {
     const d = dayRec(this.stats, bookId); d.p = d.p || [];
     if (!d.p.includes(page)) { d.p.push(page); this._statsDirty(); return true; }
@@ -235,6 +277,8 @@ function mergeStats(a, b) {
   for (const src of [a, b]) {
     for (const [k, day] of Object.entries((src && src.days) || {})) {
       const o = out.days[k] = out.days[k] || { b: {} };
+      if (day.pomo) o.pomo = Math.max(o.pomo || 0, day.pomo);
+      if (day.h) { o.h = o.h || {}; for (const [h, v] of Object.entries(day.h)) o.h[h] = Math.max(o.h[h] || 0, v); }
       for (const [id, r] of Object.entries(day.b || {})) {
         const t = o.b[id] = o.b[id] || {};
         t.l = Math.max(t.l || 0, r.l || 0);

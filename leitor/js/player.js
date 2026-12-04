@@ -268,6 +268,7 @@ export class Player {
         if (token !== this.token) return;
         const n = await this.next(this.pos);
         if (!n) break;
+        if (this.sleep && this.sleep.type === 'until' && n.page > this.sleep.page) { this.sleep = null; this.emit('sleep', null); this.pause(); this.emit('sample-end'); return; }
         if (this.sleep && this.sleep.type === 'page' && n.page !== this.pos.page) { this.pos = n; this.emit('pos', n); this.sleep = null; this.emit('sleep', null); this.pause(); return; }
         this.pos = n;
       }
