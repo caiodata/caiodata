@@ -108,6 +108,14 @@
           <button class="icon-btn glass" id="weekNext" aria-label="Próxima semana"><svg viewBox="0 0 24 24"><path d="M8.6 5.4 10 4l8 8-8 8-1.4-1.4 6.6-6.6z"/></svg></button>
         </div>
       </header>
+      <nav class="sec-nav" id="statNav" aria-label="Seções das métricas">
+        <button class="chip glass" data-sec="kpis">Semana</button>
+        <button class="chip glass" data-sec="goalBox">Meta</button>
+        <button class="chip glass" data-sec="paceBox">Ritmo</button>
+        <button class="chip glass" data-sec="chalBox">Desafios</button>
+        <button class="chip glass" data-sec="achBox">Conquistas</button>
+        <button class="chip glass" data-sec="retroBox">Retrospectiva</button>
+      </nav>
       <div class="kpis" id="kpis"></div>
       <div class="charts">
         <div class="card">
@@ -278,7 +286,7 @@
 
       <div class="r-scroll" id="rScroll">
         <article class="page-text" id="pageText"></article>
-        <div class="page-pdf" id="pagePdf" hidden><canvas id="pdfCanvas"></canvas></div>
+        <div class="page-pdf" id="pagePdf" hidden><div class="pg-num" id="pdfHead"></div><canvas id="pdfCanvas"></canvas></div>
         <div class="page-turn">
           <button class="btn glass" id="pgPrev"><svg viewBox="0 0 24 24"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg><span>Anterior</span></button>
           <span class="muted" id="pgLabel"></span>
@@ -294,13 +302,17 @@
           <div class="pl-labels"><span id="pgNow"></span><span id="pgLeft"></span></div>
         </div>
         <div class="pl-row">
-          <button class="pill glass" id="rateBtn" aria-label="Velocidade">1.0×</button>
-          <button class="icon-btn glass" id="bmBtn" aria-label="Salvar este trecho"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button>
-          <button class="icon-btn glass" id="plPrev" aria-label="Trecho anterior"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+          <div class="pl-side l">
+            <button class="pill glass" id="rateBtn" aria-label="Velocidade">1.0×</button>
+            <button class="icon-btn glass" id="bmBtn" aria-label="Salvar este trecho"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button>
+            <button class="icon-btn glass" id="plPrev" aria-label="Trecho anterior"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+          </div>
           <button class="play glass" id="plPlay" aria-label="Ouvir"><svg class="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg><svg class="i-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg><span class="spin"></span></button>
-          <button class="icon-btn glass" id="plNext" aria-label="Próximo trecho"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
- <button class="icon-btn glass" id="micBtn" aria-label="Comando de voz: salvar trecho ou nota" hidden><svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1a7 7 0 0 0 6-6.9z"/></svg></button>
-          <button class="pill glass" id="sleepBtn" aria-label="Timer para dormir"><svg viewBox="0 0 24 24"><path d="M12.3 3a8.5 8.5 0 1 0 8.7 10.6A7 7 0 0 1 12.3 3z"/></svg><span id="sleepLbl">Timer</span></button>
+          <div class="pl-side r">
+            <button class="icon-btn glass" id="plNext" aria-label="Próximo trecho"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
+            <button class="icon-btn glass" id="micBtn" aria-label="Comando de voz: salvar trecho ou nota" hidden><svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1a7 7 0 0 0 6-6.9z"/></svg></button>
+            <button class="pill glass" id="sleepBtn" aria-label="Timer para dormir"><svg viewBox="0 0 24 24"><path d="M12.3 3a8.5 8.5 0 1 0 8.7 10.6A7 7 0 0 1 12.3 3z"/></svg><span id="sleepLbl">Timer</span></button>
+          </div>
         </div>
         <div class="pl-status" id="plStatus" aria-live="polite"></div>
       </footer>

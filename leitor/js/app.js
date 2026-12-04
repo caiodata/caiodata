@@ -11,6 +11,8 @@ import * as habits from './habits.js';
 import { ambient, SCENES, GENRE_SCENE } from './ambient.js';
 import { focus } from './focus.js';
 import { initVoice, voiceAvailable, listenOnce, parse as parseVoice } from './voicecmd.js';
+const NO_TEXT = 'Sem texto selecionável — não é possível ler nem ouvir esta página';
+const pageLabel = (n, total, noText) => `<span class="pg-n">Página ${n}${total ? ' de ' + total : ''}</span>${noText ? '<span class="nt-badge" title="' + NO_TEXT + '"><span>Sem texto</span><span class="nt-x"> · não é possível ler esta página</span></span>' : ''}`;
 const GENRES = ['Romance', 'Fantasia', 'Ficção científica', 'Suspense', 'Terror', 'Clássico', 'Poesia', 'Biografia', 'História', 'Negócios', 'Autoajuda', 'Ciência', 'Filosofia', 'Técnico', 'Infantil', 'Outro'];
 const STAR = '<svg viewBox="0 0 24 24"><path d="m12 17.3-6.2 3.7 1.6-7L2 9.2l7.1-.6L12 2l2.9 6.6 7.1.6-5.4 4.8 1.6 7z"/></svg>';
 
@@ -342,7 +344,10 @@ const reader = {
     if (n !== this.page) this.countPage();
     this.page = n; this.pageShownAt = Date.now();
     $('#pgSlider').value = n;
-    $('#pgNow').textContent = `Página ${n} de ${this.pdf.numPages}`;
+    const noText = this.book?.hasText === false || !(await this.getPage(n)).length;
+    if (this.page !== n) return;
+    this.noText = noText;
+    $('#pgNow').innerHTML = pageLabel(n, this.pdf.numPages, noText);
     const left = this.pdf.numPages - n;
     $('#pgLeft').textContent = left ? `${left} ${left === 1 ? 'página restante' : 'páginas restantes'}` : 'Última página';
     $('#pgLabel').textContent = `${n} / ${this.pdf.numPages}`;
@@ -360,9 +365,12 @@ const reader = {
     if (this.page !== n || this.mode !== 'text') return;
     const el = $('#pageText');
     if (!paras.length) {
-      el.innerHTML = `<span class="pg-num">${n}</span><p class="notext">Esta página não tem texto selecionável — pode ser uma imagem ou página em branco.<br>Veja-a no modo <b>Original</b>.</p>`;
+      // sem texto: mostra a página original, com o aviso ao lado do número
+      el.innerHTML = `<div class="pg-num">${pageLabel(n, 0, true)}</div><div class="page-img"><canvas id="pageImg" aria-label="Página ${n} original"></canvas></div><p class="notext sm">Esta página é uma imagem (ou está em branco). A leitura em voz alta pula para a próxima página com texto.</p>`;
+      const w = Math.min(el.clientWidth || $('#rScroll').clientWidth - 36, 900) * (S().zoom || 1);
+      renderPage(this.pdf, n, $('#pageImg'), Math.max(200, w)).catch(() => {});
     } else {
-      el.innerHTML = `<span class="pg-num">${n}</span>` + paras.map((p, i) => `<p class="${p.h ? 'h' : ''}">${p.c.map((c, j) => `<span class="s" data-k="${i}.${j}">${esc(c)}</span>`).join('')}</p>`).join('');
+      el.innerHTML = `<div class="pg-num">${pageLabel(n, 0, false)}</div>` + paras.map((p, i) => `<p class="${p.h ? 'h' : ''}">${p.c.map((c, j) => `<span class="s" data-k="${i}.${j}">${esc(c)}</span>`).join('')}</p>`).join('');
     }
     if (this.sampleEnd) el.insertAdjacentHTML('afterbegin', `<div class="sample-banner glass-sheet"><span>Amostra grátis · 1º capítulo (até a p. ${this.sampleEnd})</span><button class="chip glass" id="sampleExit">Ler o livro todo</button></div>`);
     if (this.sampleEnd && n > this.sampleEnd) { el.innerHTML = `<div class="notext"><h2>Fim da amostra</h2><p>Gostou? Continue lendo de onde parou.</p><button class="btn glass primary" id="sampleExit">Continuar o livro</button></div>`; }
@@ -374,6 +382,8 @@ const reader = {
     const c = $('#pdfCanvas');
     const w = Math.min($('#rScroll').clientWidth - 36, 980) * S().zoom;
     const n = this.page;
+    $('#pdfHead').innerHTML = pageLabel(n, this.pdf.numPages, this.noText);
+    if (this.lastPdfPage !== n) { $('#rScroll').scrollTop = 0; this.lastPdfPage = n; }
     try { await renderPage(this.pdf, n, c, Math.max(200, w)); } catch (e) {}
   },
   highlight(scroll = true) {
@@ -422,7 +432,7 @@ $('#modeText').onclick = () => reader.setMode('text');
 $('#modePdf').onclick = () => reader.setMode('pdf');
 $('#pgPrev').onclick = () => reader.show(reader.page - 1);
 $('#pgNext').onclick = () => reader.show(reader.page + 1);
-$('#pgSlider').addEventListener('input', (e) => { $('#pgNow').textContent = `Página ${e.target.value} de ${reader.pdf?.numPages || ''}`; });
+$('#pgSlider').addEventListener('input', (e) => { $('#pgNow').innerHTML = pageLabel(+e.target.value, reader.pdf?.numPages || 0, false); });
 $('#pgSlider').addEventListener('change', (e) => {
   const n = +e.target.value;
   if (player.state === 'playing' || player.state === 'loading') player.jump({ page: n, para: 0, chunk: 0 });
@@ -508,6 +518,7 @@ $('#plPlay').onclick = () => {
   if (!reader.book) return;
   if (reader.book.hasText === false) { toast('Este PDF não tem texto para ler em voz alta.'); return; }
   if (player.state === 'idle' && player.pos.page !== reader.page) player.pos = { page: reader.page, para: 0, chunk: 0 };
+  if (player.state === 'idle' && reader.noText) toast('Esta página não tem texto: a leitura começa na próxima página com texto.', 4000);
   player.toggle();
 };
 $('#plPrev').onclick = () => player.skip(-1);
@@ -721,7 +732,7 @@ async function renderHabits() {
   const g = habits.goal(), gp = habits.goalProgress();
   $('#goalBox').innerHTML = `${habits.ringSvg(gp.pct, 110, 10)}<div class="gb"><b>${gp.done} / ${gp.target} ${g.type === 'pages' ? 'páginas' : 'min'}</b>
     <p>${gp.met ? 'Meta de hoje cumprida!' : `Faltam ${gp.target - gp.done} ${g.type === 'pages' ? 'páginas' : 'minutos'} hoje`} · sequência de ${habits.streak()} ${habits.streak() === 1 ? 'dia' : 'dias'} (recorde: ${habits.bestStreak()})</p>
-    <div class="goal-set"><label class="muted" for="goalVal">Meta</label><input id="goalVal" type="number" min="1" max="1000" value="${g.value}"><select id="goalType" class="glass select"><option value="minutes" ${g.type === 'minutes' ? 'selected' : ''}>minutos/dia</option><option value="pages" ${g.type === 'pages' ? 'selected' : ''}>páginas/dia</option></select></div></div>`;
+    <div class="goal-set"><label class="muted" for="goalVal">Meta</label><input id="goalVal" type="number" min="1" max="1000" value="${g.value}"><select id="goalType" class="glass select"><option value="minutes" ${g.type === 'minutes' ? 'selected' : ''}>min por dia</option><option value="pages" ${g.type === 'pages' ? 'selected' : ''}>páginas por dia</option></select></div></div>`;
   const saveGoal = () => { const v = Math.max(1, Math.min(1000, +$('#goalVal').value || 20)); store.saveSettings({ goal: { type: $('#goalType').value, value: v } }); renderHabits(); };
   $('#goalVal').onchange = saveGoal; $('#goalType').onchange = saveGoal;
   // ritmo e gêneros
@@ -747,6 +758,7 @@ $('#chalBox').addEventListener('click', async (e) => {
   const r = await modal({ title: 'Desafio do ano', html: `<label for="yg">Quantos livros você quer concluir em ${new Date().getFullYear()}?</label><input type="text" inputmode="numeric" id="yg" value="${store.settings.yearGoal || 12}">`, actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', primary: true }] });
   if (r === 'ok') { store.saveSettings({ yearGoal: Math.max(1, Math.min(365, parseInt($('#yg').value) || 12)) }); renderHabits(); }
 });
+$('#statNav').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (!b) return; const el = $('#' + b.dataset.sec); (el.closest('.card') || el).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); };
 $('#weekPrev').onclick = () => { weekOff--; renderStats(); };
 $('#weekNext').onclick = () => { if (weekOff < 0) { weekOff++; renderStats(); } };
 

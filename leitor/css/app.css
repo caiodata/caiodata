@@ -500,3 +500,71 @@ body.focus .page-turn{opacity:.3}
 @media (max-width:720px){#recBtn span{display:inline!important}#recBtn{width:auto!important;padding:0 18px!important}}
 .modal-card{background:color-mix(in srgb,var(--bg) 95%,transparent)!important}
 @media (max-width:600px){.q-prev{max-width:170px}}
+
+/* ================= v3: player, páginas sem texto, métricas no celular ================= */
+/* botão de play: o anel de carregamento fica por fora, sem empurrar o ícone */
+.play{display:inline-flex;align-items:center;justify-content:center;flex:none;overflow:visible}
+.play svg{width:30px;height:30px}
+.play .i-play{transform:translateX(2px)}
+.play .spin{position:absolute;inset:-5px;width:auto;height:auto;pointer-events:none}
+.pl-row{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;max-width:620px;margin:6px auto 0;gap:0}
+.pl-side{display:flex;align-items:center;gap:clamp(6px,1.5vw,12px)}
+.pl-side.l{justify-content:flex-end;padding-right:clamp(8px,2.5vw,22px)}
+.pl-side.r{justify-content:flex-start;padding-left:clamp(8px,2.5vw,22px)}
+.player{background:color-mix(in srgb,var(--bg) 88%,transparent)!important}
+@media (max-width:420px){.pl-side{gap:4px}.pl-side.l{padding-right:8px}.pl-side.r{padding-left:8px}.pl-row .icon-btn{width:40px;height:40px}.pl-row .pill{height:40px;min-width:40px;padding:0 8px;justify-content:center}.play{width:60px;height:60px}}
+@media (max-width:350px){#bmBtn{display:none}}
+
+/* rótulo de página e aviso de página sem texto */
+.pl-labels span:first-child{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nt-badge{display:inline-flex;align-items:center;gap:4px;font:600 12px/1.2 var(--ui-font);padding:4px 10px;border-radius:999px;background:color-mix(in srgb,#d98a1c 18%,transparent);color:color-mix(in srgb,#b8690a 80%,var(--ink));white-space:nowrap}
+:root[data-reader-theme=dark] .nt-badge,:root[data-reader-theme=night] .nt-badge{color:#f0b45a}
+.page-text .pg-num,.page-pdf .pg-num{display:flex;justify-content:center;align-items:center;gap:10px;flex-wrap:wrap;text-align:center;font:500 13px var(--ui-font);color:var(--muted);margin:0 0 1.4em}
+.page-pdf{flex-direction:column;align-items:center}
+.page-pdf .pg-num:empty{display:none}
+.page-img{display:flex;justify-content:center}
+.page-img canvas{max-width:100%;height:auto;border-radius:4px;box-shadow:0 10px 30px -12px rgba(0,0,0,.4);background:#fff}
+:root[data-reader-theme=night] .page-img canvas,:root[data-reader-theme=dark] .page-img canvas{filter:invert(.9) hue-rotate(180deg) sepia(.25)}
+.page-text .notext.sm{padding:16px 10px 0;font-size:14px}
+@media (max-width:420px){.nt-badge{white-space:normal}.pl-labels{gap:8px}}
+
+/* métricas: navegação por seções e layout compacto no celular */
+.sec-nav{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:-6px 0 16px;padding:2px}
+.sec-nav::-webkit-scrollbar{display:none}
+.sec-nav .chip{flex:none;color:var(--ink)}
+#view-metricas .card{scroll-margin-top:16px}
+@media (max-width:900px){main{padding-bottom:calc(110px + var(--safe-b))}#view-metricas .card{scroll-margin-top:calc(16px + var(--safe-t))}}
+@media (max-width:720px){
+  #view-metricas .view-head{flex-wrap:nowrap;align-items:center;margin-bottom:14px}
+  #view-metricas .view-head>div:first-child{min-width:0}
+  #view-metricas h1{font-size:30px}
+  .week-nav{flex:none}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .kpi{padding:14px}
+  .kpi b{font-size:28px}
+  .kpi span{font-size:13px;display:block}
+  .kpi em{display:block;margin:4px 0 0;white-space:normal}
+  .card{padding:16px}
+  .bars{height:150px;gap:4px}
+  .bar .v{font-size:12px}
+  .bar .d{font-size:12px}
+  .goal-box{grid-template-columns:auto minmax(0,1fr);gap:14px}
+  .goal-box .gb b{font-size:22px}
+  .goal-set{flex-wrap:nowrap}
+  .goal-set input{width:64px}
+  .goal-set .select{padding:0 30px 0 12px;font-size:14px}
+  .pace b{font-size:19px}
+  .ach{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .ach-i{padding:12px}
+  .retro-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .retro-grid b{font-size:20px}
+  .months{height:90px;gap:3px}
+  .mo span{font-size:10px}
+  .chal-top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}
+  .chal-top b{grid-column:1}
+  .chal-top span{grid-column:2;grid-row:1}
+  .chal-top .chip{grid-column:1;justify-self:start}
+  .heat i{width:12px;height:12px}
+}
+.pl-labels>span:last-child{white-space:nowrap}
+@media (max-width:600px){.pl-labels .nt-x{display:none}.pl-labels .nt-badge{padding:3px 8px}.goal-set .select{font-size:13.5px}}
