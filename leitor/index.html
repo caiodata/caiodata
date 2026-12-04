@@ -247,6 +247,15 @@
       </div>
 
       <div class="type-panel glass-sheet" id="typePanel" hidden>
+        <div class="tp-row col">
+          <span>Passar páginas</span>
+          <div class="seg glass small flow-seg" id="flowSeg" role="group" aria-label="Como passar as páginas">
+            <button data-flow="arrows">Setas</button>
+            <button data-flow="swipe">Deslizar</button>
+            <button data-flow="scroll">Rolagem</button>
+          </div>
+          <small class="muted" id="flowHint"></small>
+        </div>
         <div class="tp-row">
           <span>Tamanho</span>
           <div class="stepper">
@@ -280,7 +289,7 @@
         </div>
         <div class="tp-row">
           <span>Brilho</span>
-          <input type="range" id="dimRange" min="0" max="0.6" step="0.02" aria-label="Reduzir brilho">
+          <input type="range" id="dimRange" min="0.4" max="1" step="0.02" aria-label="Brilho: para a direita fica mais claro">
         </div>
       </div>
 

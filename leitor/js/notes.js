@@ -24,22 +24,25 @@ export const notes = {
   async update(id, patch) { const n = this.items.find((x) => x.id === id); if (!n) return; Object.assign(n, patch, { at: Date.now() }); await store.saveNotes(this.bookId, this.items); this.decorate(); },
   async remove(id) { await this.update(id, { del: true }); },
 
-  /** Pinta destaques/notas/citações da página exibida. */
-  decorate() {
-    const { reader } = this.ctx;
-    $$('#pageText .s').forEach((s) => s.classList.remove('hl', 'hl-yellow', 'hl-green', 'hl-blue', 'hl-pink', 'has-note', 'is-quote'));
-    $$('#pageText .bm').forEach((x) => x.remove());
-    for (const n of this.list()) {
-      if (n.page !== reader.page) continue;
-      if (n.type === 'bookmark') {
-        const p = $(`#pageText .s[data-k="${n.para}.${n.chunk}"]`)?.closest('p');
-        if (p && !p.querySelector('.bm')) p.insertAdjacentHTML('afterbegin', '<span class="bm" title="Marcador" aria-label="Marcador"></span>');
-        continue;
-      }
-      for (const s of spansBetween(n)) {
-        if (n.type === 'highlight' || n.type === 'note') s.classList.add('hl', 'hl-' + (n.color || 'yellow'));
-        if (n.type === 'note') s.classList.add('has-note');
-        if (n.type === 'quote') s.classList.add('hl', 'is-quote');
+  /** Pinta destaques/notas/citações nas páginas exibidas (uma seção, ou todas as já desenhadas). */
+  decorate(only) {
+    const secs = only ? [only] : $$('#pageText .pg');
+    for (const sec of secs) {
+      const page = +sec.dataset.page;
+      sec.querySelectorAll('.s').forEach((s) => s.classList.remove('hl', 'hl-yellow', 'hl-green', 'hl-blue', 'hl-pink', 'has-note', 'is-quote'));
+      sec.querySelectorAll('.bm').forEach((x) => x.remove());
+      for (const n of this.list()) {
+        if (n.page !== page) continue;
+        if (n.type === 'bookmark') {
+          const p = sec.querySelector(`.s[data-k="${n.para}.${n.chunk}"]`)?.closest('p');
+          if (p && !p.querySelector('.bm')) p.insertAdjacentHTML('afterbegin', '<span class="bm" title="Marcador" aria-label="Marcador"></span>');
+          continue;
+        }
+        for (const s of spansBetween(n, sec)) {
+          if (n.type === 'highlight' || n.type === 'note') s.classList.add('hl', 'hl-' + (n.color || 'yellow'));
+          if (n.type === 'note') s.classList.add('has-note');
+          if (n.type === 'quote') s.classList.add('hl', 'is-quote');
+        }
       }
     }
   },
@@ -55,16 +58,18 @@ export const notes = {
     if (range) {
       a = spanOf(range.startContainer); b = spanOf(range.endContainer);
       if (!a || !b) return false;
+      if (a.closest('.pg') !== b.closest('.pg')) b = [...a.closest('.pg').querySelectorAll('.s')].pop();
       text = sel.toString().replace(/\s+/g, ' ').trim();
     } else {
       a = b = e.target.closest('.s'); if (!a) return false;
       text = a.textContent.trim();
     }
+    const page = +(a.closest('.pg')?.dataset.page || reader.page);
     const [p1, c1] = a.dataset.k.split('.').map(Number), [p2, c2] = b.dataset.k.split('.').map(Number);
     const word = range ? (text.split(/\s+/).length === 1 ? text.replace(/[^\p{L}\p{M}'-]/gu, '') : '') : wordAt(e.clientX, e.clientY);
     const sentence = a.textContent.trim();
-    this.pop = { page: reader.page, para: p1, chunk: c1, endPara: p2, endChunk: c2, text, word, sentence };
-    const existing = this.list().filter((n) => n.page === reader.page && n.type !== 'bookmark' && inRange(n, p1, c1));
+    this.pop = { page, para: p1, chunk: c1, endPara: p2, endChunk: c2, text, word, sentence };
+    const existing = this.list().filter((n) => n.page === page && n.type !== 'bookmark' && inRange(n, p1, c1));
     const m = $('#pop');
     m.innerHTML = `
       ${word ? `<div class="pop-word"><b>${esc(word)}</b><span><button class="chip glass" data-pa="dict">Dicionário</button><button class="chip glass" data-pa="tr-word">Traduzir</button></span></div>` : ''}
@@ -218,8 +223,8 @@ function clip(t, n) { t = String(t || ''); return t.length > n ? t.slice(0, n) +
 function spanOf(node) { const el = node.nodeType === 1 ? node : node.parentElement; return el && el.closest ? el.closest('#pageText .s') : null; }
 function keyLE(p1, c1, p2, c2) { return p1 < p2 || (p1 === p2 && c1 <= c2); }
 function inRange(n, p, c) { return keyLE(n.para, n.chunk, p, c) && keyLE(p, c, n.endPara ?? n.para, n.endChunk ?? n.chunk); }
-function spansBetween(n) {
-  return $$('#pageText .s').filter((s) => { const [p, c] = s.dataset.k.split('.').map(Number); return inRange(n, p, c); });
+function spansBetween(n, sec) {
+  return [...sec.querySelectorAll('.s')].filter((s) => { const [p, c] = s.dataset.k.split('.').map(Number); return inRange(n, p, c); });
 }
 function wordAt(x, y) {
   let node, off;

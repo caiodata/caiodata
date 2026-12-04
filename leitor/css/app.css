@@ -493,7 +493,7 @@ body.focus .page-turn{opacity:.3}
 .q-styles .chip.active{background:var(--accent);color:var(--accent-ink)}
 .q-prev{max-width:240px;margin:0 auto;border-radius:12px;overflow:hidden;box-shadow:0 10px 30px -10px rgba(0,0,0,.4)}
 .modal-card{max-height:90dvh;overflow:auto}
-@media (max-width:720px){.goal-chip{order:3;margin-left:0}.goal-chip span:not(.ring){display:none}.goal-box .ring{width:84px;height:84px}}
+@media (max-width:720px){.goal-chip{order:3;margin-left:0}.goal-chip{padding:4px 12px 4px 6px}.goal-chip span{font-size:0}.goal-chip span b{font-size:14px}.goal-box .ring{width:84px;height:84px}}
 @media (max-width:420px){.pl-row{gap:6px}.pl-row .icon-btn{width:40px;height:40px}.play{width:58px;height:58px}}
 .page-text .s.flash{background:var(--hl-strong);transition:background 1.2s}
 .focus-bar span{white-space:nowrap}
@@ -568,3 +568,29 @@ body.focus .page-turn{opacity:.3}
 }
 .pl-labels>span:last-child{white-space:nowrap}
 @media (max-width:600px){.pl-labels .nt-x{display:none}.pl-labels .nt-badge{padding:3px 8px}.goal-set .select{font-size:13.5px}}
+.ask-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.ask-top .ai-note{margin:0;flex:1 1 200px}
+.am-note{margin:8px 0 12px}
+
+/* ================= v4: modos de leitura, brilho, adicionar PDF ================= */
+.flow-seg{align-self:flex-start}
+.flow-seg button{padding:0 14px}
+#flowHint{font-size:12.5px;font-weight:400}
+.r-scroll{overflow-anchor:none}
+.page-text{will-change:transform}
+.page-text .pg{display:block}
+.r-scroll[data-flow=swipe]{touch-action:pan-y}
+.r-scroll[data-flow=scroll] .page-turn{display:none}
+.r-scroll[data-flow=scroll] .pg{padding-bottom:2.2em;margin-bottom:2.2em;border-bottom:1px solid var(--line)}
+.r-scroll[data-flow=scroll] .pg.ph{border-bottom-color:transparent}
+body.dragging,body.dragging *{user-select:none;-webkit-user-select:none;cursor:grabbing}
+.page-img canvas{display:block}
+
+/* celular: botão Adicionar PDF com texto */
+@media (max-width:720px){
+  #view-biblioteca .view-head{align-items:center}
+  #view-biblioteca .view-head label.btn{width:auto;padding:0 16px;height:46px}
+  #view-biblioteca .view-head label.btn span{display:inline}
+}
+@media (max-width:380px){#view-biblioteca .view-head label.btn{padding:0 12px;font-size:14.5px}}
+.r-scroll[data-flow=scroll]{scroll-behavior:auto}

@@ -48,7 +48,10 @@ function applyLook() {
   root.style.setProperty('--read-font', (FONTS.find((f) => f.key === s.font) || FONTS[0]).css);
   $('#dimLayer').style.opacity = s.dim;
   $('#fsOut').textContent = reader.mode === 'pdf' ? Math.round(s.zoom * 100) + '%' : s.fs;
-  $('#lhRange').value = s.lh; $('#mwRange').value = s.mw; $('#dimRange').value = s.dim;
+  $('#lhRange').value = s.lh; $('#mwRange').value = s.mw; $('#dimRange').value = 1 - s.dim;
+  const fl = s.flow || 'swipe';
+  $$('#flowSeg [data-flow]').forEach((b) => b.classList.toggle('active', b.dataset.flow === fl));
+  $('#flowHint').textContent = { arrows: 'Use as setas, os botões ou o teclado.', swipe: 'Arraste a página para os lados (dedo ou mouse), como num Kindle.', scroll: 'Role para baixo: as páginas vêm uma depois da outra.' }[fl];
   $('#alLeft').classList.toggle('active', s.align === 'left'); $('#alJust').classList.toggle('active', s.align === 'justify');
   for (const id of ['#themePick', '#themePick2']) {
     $(id).innerHTML = THEMES.map((x) => `<button data-theme-key="${x.key}" class="${x.key === theme ? 'active' : ''}"><span class="sw" style="background:${x.bg};color:${x.ink}">Aa</span>${x.name}</button>`).join('');
@@ -56,7 +59,7 @@ function applyLook() {
   $('#fontPick').innerHTML = FONTS.map((f) => `<button data-font="${esc(f.key)}" style="font-family:${esc(f.css)}" class="${f.key === s.font ? 'active' : ''}">${esc(f.key)}</button>`).join('');
 }
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-theme-key]'); if (t) { store.saveSettings({ theme: t.dataset.themeKey }); applyLook(); if (reader.mode === 'pdf') reader.renderPdf(); }
+  const t = e.target.closest('[data-theme-key]'); if (t) { store.saveSettings({ theme: t.dataset.themeKey }); applyLook(); }
   const f = e.target.closest('[data-font]'); if (f) { store.saveSettings({ font: f.dataset.font }); applyLook(); }
 });
 
@@ -296,9 +299,10 @@ const reader = {
   leave() { document.body.style.overflow = ''; $('#typePanel').hidden = true; closeMenus(); notes.closePopover(); this.sampleEnd = null; this.flushRead(); },
   /** Vai até um trecho e o destaca brevemente (sincroniza leitura ↔ áudio). */
   async goTo(pos, quiet) {
-    if (pos.page !== this.page) await this.show(pos.page);
+    if (pos.page !== this.page || this.flow() === 'scroll') await this.show(pos.page);
     if (player.state === 'idle' || player.state === 'paused') { if (player.state === 'paused') player.stop(); player.pos = { ...pos }; }
-    const s = $(`#pageText .s[data-k="${pos.para}.${pos.chunk}"]`);
+    const sec = this.pageEl(pos.page); if (sec) await this.fillSection(sec, pos.page);
+    const s = sec && sec.querySelector(`.s[data-k="${pos.para}.${pos.chunk}"]`);
     if (s && this.mode === 'text' && (pos.para || pos.chunk || !quiet)) { s.scrollIntoView({ block: 'center' }); s.classList.add('flash'); setTimeout(() => s.classList.remove('flash'), 1600); }
     closeSheet();
   },
@@ -329,73 +333,190 @@ const reader = {
     }
   },
 
+  /* ---------- modos de passar página: 'arrows' (setas), 'swipe' (arrastar com animação), 'scroll' (rolagem vertical) ---------- */
+  flow() { return this.sampleEnd && S().flow === 'scroll' ? 'swipe' : (S().flow || 'swipe'); },
+  pageEl(n) { return $(`#pageText .pg[data-page="${n}"]`); },
+
   setMode(m, silent) {
     this.mode = m;
     $('#modeText').classList.toggle('active', m === 'text'); $('#modeText').setAttribute('aria-pressed', m === 'text');
     $('#modePdf').classList.toggle('active', m === 'pdf'); $('#modePdf').setAttribute('aria-pressed', m === 'pdf');
-    $('#pageText').hidden = m !== 'text'; $('#pagePdf').hidden = m !== 'pdf';
-    if (!silent) { store.saveSettings({ lastMode: m }); this.show(this.page); }
+    $('#pageText').hidden = false; $('#pagePdf').hidden = true;
+    if (!silent) { store.saveSettings({ lastMode: m }); this.rerender(); }
     applyLook();
   },
+  setFlow(f) { store.saveSettings({ flow: f }); applyLook(); this.rerender(); },
+  /** Redesenha mantendo a página atual (troca de modo, zoom, tamanho de tela). */
+  rerender() { if (!this.pdf) return; this.built = false; this.show(this.page, { force: true }); },
 
-  async show(n) {
-    if (!this.pdf) return;
-    n = Math.max(1, Math.min(this.pdf.numPages, n));
+  updatePageUI(n, noText) {
+    const N = this.pdf.numPages;
+    this.noText = noText;
+    $('#pgSlider').value = n;
+    $('#pgNow').innerHTML = pageLabel(n, N, noText);
+    const left = N - n;
+    $('#pgLeft').textContent = left ? `${left} ${left === 1 ? 'página restante' : 'páginas restantes'}` : 'Última página';
+    $('#pgLabel').textContent = `${n} / ${N}`;
+    $('#pgPrev').disabled = n <= 1; $('#pgNext').disabled = n >= N;
+  },
+  /** Chamado sempre que a página "atual" muda (por seta, arraste, rolagem ou pela voz). */
+  setCurrent(n, noText) {
     if (n !== this.page) this.countPage();
     this.page = n; this.pageShownAt = Date.now();
-    $('#pgSlider').value = n;
-    const noText = this.book?.hasText === false || !(await this.getPage(n)).length;
-    if (this.page !== n) return;
-    this.noText = noText;
-    $('#pgNow').innerHTML = pageLabel(n, this.pdf.numPages, noText);
-    const left = this.pdf.numPages - n;
-    $('#pgLeft').textContent = left ? `${left} ${left === 1 ? 'página restante' : 'páginas restantes'}` : 'Última página';
-    $('#pgLabel').textContent = `${n} / ${this.pdf.numPages}`;
-    $('#pgPrev').disabled = n <= 1; $('#pgNext').disabled = n >= this.pdf.numPages;
-    if (this.mode === 'pdf') await this.renderPdf();
-    else await this.renderText(n);
-    if (player.state === 'idle' || player.state === 'paused') {
-      if (player.pos.page !== n) player.pos = { page: n, para: 0, chunk: 0 };
-    }
-    this.saveProgress();
+    this.updatePageUI(n, noText);
+    if ((player.state === 'idle' || player.state === 'paused') && player.pos.page !== n) player.pos = { page: n, para: 0, chunk: 0 };
+    clearTimeout(this.progT); this.progT = setTimeout(() => this.saveProgress(), 600);
     if (n === this.pdf.numPages && this.book && !this.book.finished && !this.sampleEnd) { this.book.finished = true; this.book.finishedAt = Date.now(); store.saveBook(this.book, { soon: true }); }
   },
-  async renderText(n) {
+
+  /** Preenche a seção de uma página: texto, ou a imagem original (modo Original ou página sem texto). */
+  async fillSection(sec, n) {
+    if (!sec || sec.dataset.filled === '1' || sec.dataset.filling === '1') return;
+    sec.dataset.filling = '1';
     const paras = await this.getPage(n);
-    if (this.page !== n || this.mode !== 'text') return;
-    const el = $('#pageText');
-    if (!paras.length) {
-      // sem texto: mostra a página original, com o aviso ao lado do número
-      el.innerHTML = `<div class="pg-num">${pageLabel(n, 0, true)}</div><div class="page-img"><canvas id="pageImg" aria-label="Página ${n} original"></canvas></div><p class="notext sm">Esta página é uma imagem (ou está em branco). A leitura em voz alta pula para a próxima página com texto.</p>`;
-      const w = Math.min(el.clientWidth || $('#rScroll').clientWidth - 36, 900) * (S().zoom || 1);
-      renderPage(this.pdf, n, $('#pageImg'), Math.max(200, w)).catch(() => {});
-    } else {
-      el.innerHTML = `<div class="pg-num">${pageLabel(n, 0, false)}</div>` + paras.map((p, i) => `<p class="${p.h ? 'h' : ''}">${p.c.map((c, j) => `<span class="s" data-k="${i}.${j}">${esc(c)}</span>`).join('')}</p>`).join('');
+    const noText = this.book?.hasText === false || !paras.length;
+    const scroller = $('#rScroll'), top = scroller.getBoundingClientRect().top;
+    const above = sec.getBoundingClientRect().top < top + 70, before = sec.offsetHeight;
+    let html = `<div class="pg-num">${pageLabel(n, 0, noText)}</div>`;
+    const asImage = this.mode === 'pdf' || noText;
+    if (asImage) html += `<div class="page-img"><canvas aria-label="Página ${n} original"></canvas></div>` + (noText && this.mode === 'text' ? '<p class="notext sm">Esta página é uma imagem (ou está em branco). A leitura em voz alta pula para a próxima página com texto.</p>' : '');
+    else html += paras.map((p, i) => `<p class="${p.h ? 'h' : ''}">${p.c.map((c, j) => `<span class="s" data-k="${i}.${j}">${esc(c)}</span>`).join('')}</p>`).join('');
+    sec.innerHTML = html;
+    sec.dataset.filled = '1'; sec.dataset.notext = noText ? '1' : ''; delete sec.dataset.filling;
+    sec.classList.remove('ph');
+    if (asImage) {
+      const box = $('#pageText');
+      const base = this.mode === 'pdf' ? Math.min(scroller.clientWidth - 36, 980) * S().zoom : Math.min(box.clientWidth || scroller.clientWidth - 36, 900) * (S().zoom || 1);
+      const c = sec.querySelector('canvas');
+      // reserva o espaço antes de desenhar, para a rolagem não pular
+      try { const pg = await this.pdf.getPage(n); const vp = pg.getViewport({ scale: 1 }); c.style.width = Math.max(200, base) + 'px'; c.style.aspectRatio = vp.width + ' / ' + vp.height; } catch (e) {}
+      renderPage(this.pdf, n, c, Math.max(200, base)).catch(() => {});
     }
-    if (this.sampleEnd) el.insertAdjacentHTML('afterbegin', `<div class="sample-banner glass-sheet"><span>Amostra grátis · 1º capítulo (até a p. ${this.sampleEnd})</span><button class="chip glass" id="sampleExit">Ler o livro todo</button></div>`);
-    if (this.sampleEnd && n > this.sampleEnd) { el.innerHTML = `<div class="notext"><h2>Fim da amostra</h2><p>Gostou? Continue lendo de onde parou.</p><button class="btn glass primary" id="sampleExit">Continuar o livro</button></div>`; }
+    sec.style.minHeight = '';
+    if (above) scroller.scrollTop += sec.offsetHeight - before;
+    notes.decorate(sec);
+    if (player.pos.page === n) this.highlight(false);
+  },
+
+  async show(n, { dir = 0, force = false } = {}) {
+    if (!this.pdf) return;
+    const N = this.sampleEnd ? Math.min(this.pdf.numPages, this.sampleEnd + 1) : this.pdf.numPages;
+    n = Math.max(1, Math.min(this.pdf.numPages, n));
+    const flow = this.flow();
+    $('#rScroll').dataset.flow = flow;
+    if (flow === 'scroll') {
+      if (!this.built || force) this.buildScroll(N);
+      const paras = await this.getPage(n);
+      this.setCurrent(n, this.book?.hasText === false || !paras.length);
+      await this.scrollToPage(n);
+      return;
+    }
+    this.built = false; this.teardownScroll();
+    const paras = await this.getPage(n);
+    this.setCurrent(n, this.book?.hasText === false || !paras.length);
+    if (this.page !== n) return;
+    const el = $('#pageText');
+    if (this.sampleEnd && n > this.sampleEnd) {
+      el.innerHTML = `<div class="notext"><h2>Fim da amostra</h2><p>Gostou? Continue lendo de onde parou.</p><button class="btn glass primary" id="sampleExit">Continuar o livro</button></div>`;
+    } else {
+      el.innerHTML = (this.sampleEnd ? `<div class="sample-banner glass-sheet"><span>Amostra grátis · 1º capítulo (até a p. ${this.sampleEnd})</span><button class="chip glass" id="sampleExit">Ler o livro todo</button></div>` : '') + `<section class="pg" data-page="${n}"></section>`;
+      await this.fillSection(this.pageEl(n), n);
+    }
     $('#rScroll').scrollTop = 0;
-    notes.decorate();
     this.highlight(false);
   },
-  async renderPdf() {
-    const c = $('#pdfCanvas');
-    const w = Math.min($('#rScroll').clientWidth - 36, 980) * S().zoom;
-    const n = this.page;
-    $('#pdfHead').innerHTML = pageLabel(n, this.pdf.numPages, this.noText);
-    if (this.lastPdfPage !== n) { $('#rScroll').scrollTop = 0; this.lastPdfPage = n; }
-    try { await renderPage(this.pdf, n, c, Math.max(200, w)); } catch (e) {}
+
+  /** Seta, botão, teclado: no modo "deslizar" a troca é animada. */
+  async turn(dir) {
+    const n = this.page + dir, N = this.pdf ? this.pdf.numPages : 0;
+    if (!this.pdf || this.turning) return;
+    if (this.flow() === 'scroll') return this.show(Math.max(1, Math.min(N, n)));
+    if (n < 1 || n > N) return this.bounce(dir);
+    if (this.flow() !== 'swipe' || matchMedia('(prefers-reduced-motion: reduce)').matches) return this.show(n);
+    await this.slide(dir, 0);
   },
+  /** Animação estilo Kindle: a página atual sai, a próxima entra do outro lado. */
+  async slide(dir, fromX) {
+    this.turning = true;
+    const stage = $('#pageText'), w = $('#rScroll').clientWidth;
+    const go = (x, ms, op) => new Promise((res) => {
+      stage.style.transition = `transform ${ms}ms cubic-bezier(.22,.7,.25,1), opacity ${ms}ms`;
+      stage.style.transform = `translateX(${x}px)`; stage.style.opacity = op;
+      setTimeout(res, ms + 20);
+    });
+    stage.style.transition = 'none'; stage.style.transform = `translateX(${fromX}px)`;
+    await go(-dir * w, Math.max(120, 230 * (1 - Math.abs(fromX) / w)), .35);
+    await this.show(this.page + dir, { dir });
+    stage.style.transition = 'none'; stage.style.transform = `translateX(${dir * w * 0.6}px)`; stage.style.opacity = .35;
+    void stage.offsetWidth;
+    await go(0, 240, 1);
+    stage.style.transition = ''; stage.style.transform = ''; stage.style.opacity = '';
+    this.turning = false;
+  },
+  async bounce(dir) {
+    const stage = $('#pageText');
+    stage.style.transition = 'transform 140ms'; stage.style.transform = `translateX(${-dir * 24}px)`;
+    await new Promise((r) => setTimeout(r, 150));
+    stage.style.transform = ''; setTimeout(() => (stage.style.transition = ''), 160);
+    toast(dir > 0 ? 'Esta é a última página.' : 'Esta é a primeira página.', 1800);
+  },
+
+  /* ---------- rolagem vertical contínua ---------- */
+  estHeight(n) {
+    const box = $('#pageText'), w = box.clientWidth || 600;
+    if (this.mode === 'pdf' || this.book?.hasText === false || (this.cache[n] && !this.cache[n].length)) return Math.round((this.mode === 'pdf' ? Math.min($('#rScroll').clientWidth - 36, 980) * S().zoom : Math.min(w, 900)) * 1.45) + 60;
+    const s = S(), chars = this.cache[n] ? this.cache[n].reduce((a, x) => a + x.t.length, 0) : 1800;
+    const cpl = Math.max(20, w / (s.fs * 0.5));
+    return Math.round((chars / cpl + (this.cache[n] ? this.cache[n].length : 6) * 0.9) * s.fs * s.lh) + 70;
+  },
+  buildScroll(N) {
+    this.teardownScroll();
+    const el = $('#pageText');
+    el.innerHTML = Array.from({ length: N }, (_, i) => `<section class="pg ph" data-page="${i + 1}" style="min-height:${this.estHeight(i + 1)}px"></section>`).join('') +
+      (this.sampleEnd ? `<div class="notext"><h2>Fim da amostra</h2><button class="btn glass primary" id="sampleExit">Continuar o livro</button></div>` : '');
+    this.secs = $$('#pageText .pg');
+    const root = $('#rScroll');
+    this.ioNear = new IntersectionObserver((ents) => { for (const e of ents) if (e.isIntersecting) this.fillSection(e.target, +e.target.dataset.page); }, { root, rootMargin: '1400px 0px' });
+    this.ioFar = new IntersectionObserver((ents) => {
+      for (const e of ents) {
+        const sec = e.target;
+        // libera páginas-imagem muito longe da tela (economiza memória no celular)
+        if (!e.isIntersecting && sec.dataset.filled === '1' && sec.querySelector('canvas')) { sec.style.minHeight = sec.offsetHeight + 'px'; sec.innerHTML = ''; sec.dataset.filled = ''; sec.classList.add('ph'); }
+      }
+    }, { root, rootMargin: '7000px 0px' });
+    for (const sec of this.secs) { this.ioNear.observe(sec); this.ioFar.observe(sec); }
+    this.built = true;
+  },
+  teardownScroll() { this.ioNear?.disconnect(); this.ioFar?.disconnect(); this.ioNear = this.ioFar = null; this.secs = null; },
+  async scrollToPage(n, span) {
+    const sec = this.pageEl(n); if (!sec) return;
+    await this.fillSection(sec, n);
+    const sc = $('#rScroll');
+    this.autoScroll = true;
+    sc.scrollTop += sec.getBoundingClientRect().top - sc.getBoundingClientRect().top - (span ? 0 : 70);
+    setTimeout(() => (this.autoScroll = false), 120);
+  },
+  /** Na rolagem, descobre qual página está no topo da tela. */
+  trackScroll() {
+    if (this.flow() !== 'scroll' || !this.secs || !this.pdf) return;
+    const y = $('#rScroll').getBoundingClientRect().top + 130;
+    let lo = 0, hi = this.secs.length - 1, ans = 0;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (this.secs[mid].getBoundingClientRect().top <= y) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+    const n = ans + 1;
+    if (n !== this.page) { const sec = this.secs[ans]; this.setCurrent(n, sec.dataset.notext === '1'); }
+  },
+
   highlight(scroll = true) {
     $$('#pageText .s.cur').forEach((x) => x.classList.remove('cur'));
     const p = player.pos;
-    if (p.page !== this.page || player.state === 'idle' && !this.marked) return;
-    const s = $(`#pageText .s[data-k="${p.para}.${p.chunk}"]`);
+    if (player.state === 'idle' && !this.marked) return;
+    const sec = this.pageEl(p.page); if (!sec) return;
+    const s = sec.querySelector(`.s[data-k="${p.para}.${p.chunk}"]`);
     if (!s) return;
     s.classList.add('cur');
     if (scroll) {
       const r = s.getBoundingClientRect(), box = $('#rScroll').getBoundingClientRect();
-      if (r.top < box.top + 90 || r.bottom > box.bottom - 190) s.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      if (r.top < box.top + 90 || r.bottom > box.bottom - 190) { this.autoScroll = true; s.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); setTimeout(() => (this.autoScroll = false), 700); }
     }
   },
   saveProgress() {
@@ -430,8 +551,8 @@ $('#rScroll').addEventListener('scroll', () => (reader.lastActivity = Date.now()
 $('#rBack').onclick = () => { location.hash = '#biblioteca'; };
 $('#modeText').onclick = () => reader.setMode('text');
 $('#modePdf').onclick = () => reader.setMode('pdf');
-$('#pgPrev').onclick = () => reader.show(reader.page - 1);
-$('#pgNext').onclick = () => reader.show(reader.page + 1);
+$('#pgPrev').onclick = () => reader.turn(-1);
+$('#pgNext').onclick = () => reader.turn(1);
 $('#pgSlider').addEventListener('input', (e) => { $('#pgNow').innerHTML = pageLabel(+e.target.value, reader.pdf?.numPages || 0, false); });
 $('#pgSlider').addEventListener('change', (e) => {
   const n = +e.target.value;
@@ -446,19 +567,22 @@ document.addEventListener('click', (e) => {
 });
 function stepSize(d) {
   const s = S();
-  if (reader.mode === 'pdf') { store.saveSettings({ zoom: Math.max(0.5, Math.min(3, Math.round((s.zoom + d * 0.15) * 100) / 100)) }); applyLook(); reader.renderPdf(); }
+  if (reader.mode === 'pdf') { store.saveSettings({ zoom: Math.max(0.5, Math.min(3, Math.round((s.zoom + d * 0.15) * 100) / 100)) }); applyLook(); reader.rerender(); }
   else { store.saveSettings({ fs: Math.max(13, Math.min(40, s.fs + d)) }); applyLook(); reader.highlight(true); }
 }
 $('#fsUp').onclick = () => stepSize(1);
 $('#fsDown').onclick = () => stepSize(-1);
 $('#lhRange').oninput = (e) => { store.saveSettings({ lh: +e.target.value }); applyLook(); };
 $('#mwRange').oninput = (e) => { store.saveSettings({ mw: +e.target.value }); applyLook(); };
-$('#dimRange').oninput = (e) => { store.saveSettings({ dim: +e.target.value }); applyLook(); };
+// brilho: para a direita = mais claro (menos sombra por cima da página)
+$('#dimRange').oninput = (e) => { store.saveSettings({ dim: Math.round((1 - +e.target.value) * 100) / 100 }); applyLook(); };
+$('#flowSeg').onclick = (e) => { const b = e.target.closest('[data-flow]'); if (b) reader.setFlow(b.dataset.flow); };
 $('#alLeft').onclick = () => { store.saveSettings({ align: 'left' }); applyLook(); };
 $('#alJust').onclick = () => { store.saveSettings({ align: 'justify' }); applyLook(); };
 
 $('#pageText').addEventListener('click', (e) => {
-  if (e.target.closest('#sampleExit')) { reader.sampleEnd = null; player.setSleep(null); reader.show(reader.page); return; }
+  if (e.target.closest('#sampleExit')) { reader.sampleEnd = null; player.setSleep(null); reader.rerender(); return; }
+  if (reader.suppressClick) { e.stopPropagation(); return; }
   if (!e.target.closest('.s')) { notes.closePopover(); return; }
   e.stopPropagation();
   notes.openPopover(e);
@@ -475,17 +599,20 @@ document.addEventListener('selectionchange', () => {
   }, 650);
 });
 document.addEventListener('click', (e) => { if (!e.target.isConnected) return; if (!$('#pop').hidden && !e.target.closest('#pop,#pageText .s')) notes.closePopover(); if (!$('#toolsMenu').hidden && !e.target.closest('#toolsMenu,#rTools')) $('#toolsMenu').hidden = true; });
+let trackRaf = 0;
 $('#rScroll').addEventListener('scroll', () => {
   if (!$('#pop').hidden && innerWidth >= 600) notes.closePopover();
+  if (!trackRaf) trackRaf = requestAnimationFrame(() => { trackRaf = 0; reader.trackScroll(); });
   // sincronização leitura → áudio: com o áudio parado, o ponto de partida acompanha o que está na tela
   clearTimeout(reader.scrollT);
   reader.scrollT = setTimeout(() => {
-    if (reader.mode !== 'text' || player.state !== 'idle' || !reader.book) return;
+    if (reader.mode !== 'text' || player.state !== 'idle' || !reader.book || reader.autoScroll) return;
     const top = $('#rScroll').getBoundingClientRect().top + 90;
-    const s = $$('#pageText .s').find((x) => x.getBoundingClientRect().bottom > top);
+    const sec = reader.pageEl(reader.page) || $('#pageText');
+    const s = [...sec.querySelectorAll('.s')].find((x) => x.getBoundingClientRect().bottom > top);
     if (!s) return;
     const [para, chunk] = s.dataset.k.split('.').map(Number);
-    if ($('#rScroll').scrollTop < 40) return;
+    if (reader.flow() !== 'scroll' && $('#rScroll').scrollTop < 40) return;
     player.pos = { page: reader.page, para, chunk };
     reader.saveProgress();
   }, 500);
@@ -494,23 +621,66 @@ $('#rScroll').addEventListener('scroll', () => {
 // teclado e gestos
 document.addEventListener('keydown', (e) => {
   if (curView !== 'leitor' || e.target.closest('input,select,textarea') || !$('#modal').hidden) return;
-  if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); reader.show(reader.page + 1); }
-  else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); reader.show(reader.page - 1); }
+  const scrollFlow = reader.flow() === 'scroll';
+  if (e.key === 'ArrowRight' || (e.key === 'PageDown' && !scrollFlow)) { e.preventDefault(); reader.turn(1); }
+  else if (e.key === 'ArrowLeft' || (e.key === 'PageUp' && !scrollFlow)) { e.preventDefault(); reader.turn(-1); }
   else if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); player.toggle(); }
   else if (e.key === 'Escape' && !$('#typePanel').hidden) { e.preventDefault(); $('#typePanel').hidden = true; }
   else if (e.key === 'Escape' && !$('#pop').hidden) { e.preventDefault(); notes.closePopover(); }
   else if (e.key === 'Escape' && !$('#sheet').hidden) { e.preventDefault(); closeSheet(); }
 });
-let touch = null;
-$('#rScroll').addEventListener('touchstart', (e) => { const t = e.touches[0]; touch = { x: t.clientX, y: t.clientY, at: Date.now() }; }, { passive: true });
-$('#rScroll').addEventListener('touchend', (e) => {
-  if (!touch) return; const t = e.changedTouches[0];
-  const dx = t.clientX - touch.x, dy = t.clientY - touch.y;
-  if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.8 && Date.now() - touch.at < 600) reader.show(reader.page + (dx < 0 ? 1 : -1));
-  touch = null;
+/* arrastar para os lados (modo "deslizar"): a página acompanha o dedo ou o mouse */
+const drag = { on: false };
+const rs = $('#rScroll');
+rs.addEventListener('pointerdown', (e) => {
+  if (reader.flow() !== 'swipe' || reader.turning || !reader.pdf) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (e.target.closest('button,a,input,select,textarea,.pop,.sample-banner')) return;
+  Object.assign(drag, { on: true, active: false, id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(), dx: 0, mouse: e.pointerType === 'mouse' });
+});
+rs.addEventListener('pointermove', (e) => {
+  if (!drag.on || e.pointerId !== drag.id) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.active) {
+    if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { drag.on = false; return; } // rolagem vertical normal
+    if (drag.mouse && Date.now() - drag.t > 350) { drag.on = false; return; } // segurou parado: quer selecionar texto
+    if (Math.abs(dx) < 12 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+    drag.active = true;
+    try { rs.setPointerCapture(e.pointerId); } catch (x) {}
+    window.getSelection()?.removeAllRanges(); notes.closePopover();
+    document.body.classList.add('dragging');
+    $('#pageText').style.transition = 'none';
+  }
+  const N = reader.pdf.numPages;
+  const atEdge = (dx > 0 && reader.page <= 1) || (dx < 0 && reader.page >= N);
+  drag.dx = atEdge ? dx * 0.25 : dx;
+  const w = rs.clientWidth;
+  $('#pageText').style.transform = `translateX(${drag.dx}px)`;
+  $('#pageText').style.opacity = String(1 - Math.min(0.5, Math.abs(drag.dx) / w * 0.6));
+});
+const endDrag = (e) => {
+  if (!drag.on || (e && e.pointerId !== drag.id)) return;
+  drag.on = false;
+  document.body.classList.remove('dragging');
+  if (!drag.active) return;
+  reader.suppressClick = true; setTimeout(() => (reader.suppressClick = false), 80);
+  const w = rs.clientWidth, dt = Math.max(1, Date.now() - drag.t), v = drag.dx / dt;
+  const dir = drag.dx < 0 ? 1 : -1, n = reader.page + dir;
+  const ok = n >= 1 && n <= reader.pdf.numPages && (Math.abs(drag.dx) > w * 0.2 || Math.abs(v) > 0.45);
+  if (ok) reader.slide(dir, drag.dx);
+  else { const st = $('#pageText'); st.style.transition = 'transform 220ms cubic-bezier(.22,.7,.25,1), opacity 220ms'; st.style.transform = ''; st.style.opacity = ''; setTimeout(() => (st.style.transition = ''), 240); }
+};
+rs.addEventListener('pointerup', endDrag);
+rs.addEventListener('pointercancel', endDrag);
+// trackpad: gesto horizontal de dois dedos também vira a página
+let wheelAcc = 0, wheelT;
+rs.addEventListener('wheel', (e) => {
+  if (reader.flow() !== 'swipe' || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+  wheelAcc += e.deltaX; clearTimeout(wheelT); wheelT = setTimeout(() => (wheelAcc = 0), 200);
+  if (Math.abs(wheelAcc) > 90 && !reader.turning) { reader.turn(wheelAcc > 0 ? 1 : -1); wheelAcc = 0; }
 }, { passive: true });
 let resizeT;
-window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (curView === 'leitor' && reader.mode === 'pdf') reader.renderPdf(); }, 200); });
+window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (curView === 'leitor' && (reader.mode === 'pdf' || reader.noText || reader.flow() === 'scroll')) reader.rerender(); }, 250); });
 
 /* ---------------- player na interface ---------------- */
 function status(msg) { $('#plStatus').textContent = msg || ''; }
@@ -539,7 +709,13 @@ player.on('state', ({ state, msg }) => {
 });
 player.on('pos', (pos) => {
   if (!reader.book) return;
-  if (pos.page !== reader.page && (player.state === 'playing' || player.state === 'loading')) { store.addPage(reader.book.id, reader.page); reader.show(pos.page); }
+  const playing = player.state === 'playing' || player.state === 'loading';
+  if (pos.page !== reader.page && playing && reader.flow() === 'scroll') {
+    store.addPage(reader.book.id, reader.page);
+    const sec = reader.pageEl(pos.page);
+    reader.setCurrent(pos.page, false);
+    if (sec) reader.fillSection(sec, pos.page).then(() => reader.highlight(true));
+  } else if (pos.page !== reader.page && playing) { store.addPage(reader.book.id, reader.page); reader.show(pos.page); }
   else reader.highlight(true);
   player.setMeta({ title: reader.book.title, author: reader.book.author, cover: reader.book.cover, page: pos.page });
   clearTimeout(reader.posT); reader.posT = setTimeout(() => reader.saveProgress(), 1500);

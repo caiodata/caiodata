@@ -66,18 +66,33 @@ export async function summarize(book, chapterTitle, text, onText, signal) {
   return out;
 }
 
-/** Conversa sobre o livro, sem spoilers: só conhece o texto até onde a pessoa leu. */
-export async function ask(book, readText, pageNow, turns, onText, signal) {
+/** Conversa sobre o livro, sem spoilers. `context` já vem montado só com o que foi lido
+ *  (econômico: resumos + trechos relevantes + capítulo atual; completo: todo o texto lido). */
+export async function ask(book, context, pageNow, turns, onText, signal, economic) {
   need();
   const rules =
     `Você é um companheiro de leitura do livro "${book.title}"${book.author ? ' de ' + book.author : ''}. ` +
-    `O leitor está na página ${pageNow} de ${book.pages}. Abaixo está TODO o texto que ele já leu (até a página ${pageNow}). ` +
-    `REGRAS: responda só com base nesse texto; NUNCA revele, sugira ou especule sobre o que acontece depois da página ${pageNow}, ` +
+    `O leitor está na página ${pageNow} de ${book.pages}. ` +
+    (economic
+      ? `Abaixo está o que ele já leu, em três partes: RESUMOS dos trechos anteriores (com páginas), TRECHOS literais que parecem relevantes para a conversa e o TEXTO do capítulo atual até a página ${pageNow}. Prefira o texto literal quando houver; use os resumos para o contexto geral. `
+      : `Abaixo está TODO o texto que ele já leu (até a página ${pageNow}). `) +
+    `REGRAS: responda só com base nesse material; NUNCA revele, sugira ou especule sobre o que acontece depois da página ${pageNow}, ` +
     `mesmo que você conheça o livro — se a pergunta pedir isso, diga com gentileza que é spoiler e ofereça algo útil sobre o que já foi lido. ` +
-    `Se o texto lido não tiver a resposta, diga isso. Cite a página quando ajudar ("p. 12"). Responda em português do Brasil, de forma breve (até 150 palavras) salvo pedido em contrário.\n\n` +
-    `=== TEXTO LIDO ===\n${readText}\n=== FIM ===`;
+    `Se o material não tiver a resposta, diga isso com honestidade. Cite a página quando ajudar ("p. 12"). Responda em português do Brasil, de forma breve (até 150 palavras) salvo pedido em contrário.\n\n` +
+    `=== MATERIAL LIDO ===\n${context}\n=== FIM ===`;
   const { text } = await sample([{ role: 'user', content: rules }, ...turns], { onText, signal, cache: false });
   return text;
+}
+
+/** Resumo-memória de um trecho já lido (modelo rápido, guardado para sempre no aparelho). */
+export async function memory(book, label, text, signal) {
+  need();
+  const { text: out } = await sample(
+    `Faça um resumo-memória, em português do Brasil, do trecho "${label}" do livro "${book.title}", para ser usado depois como contexto ao responder perguntas de um leitor. ` +
+    `Em até 140 palavras: quem aparece (nome + quem é + relação com outros), o que acontece em ordem, lugares e termos importantes, e mudanças relevantes. ` +
+    `Use só o texto dado, sem antecipar nada. Escreva em frases curtas, sem introdução.\n\n${clip(text, 45000)}`,
+    { modelTier: 'quick', signal, cache: { gcTime: 86400000 } });
+  return out.trim();
 }
 
 /** Leitura guiada: objetivos, conceitos e perguntas-guia para o capítulo. */
