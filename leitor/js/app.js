@@ -718,6 +718,7 @@ player.on('pos', (pos) => {
   } else if (pos.page !== reader.page && playing) { store.addPage(reader.book.id, reader.page); reader.show(pos.page); }
   else reader.highlight(true);
   player.setMeta({ title: reader.book.title, author: reader.book.author, cover: reader.book.cover, page: pos.page });
+  if (player.state === 'playing') status(engineLabel());
   clearTimeout(reader.posT); reader.posT = setTimeout(() => reader.saveProgress(), 1500);
 });
 player.on('claude-hidden', () => {
@@ -731,6 +732,7 @@ player.on('claude-hidden', () => {
   const onVis = () => { if (!document.hidden) offer(); };
   if (document.hidden) document.addEventListener('visibilitychange', onVis); else offer();
 });
+player.on('status', (m) => status(m));
 player.on('listen', (secs) => { if (reader.book) store.addListen(reader.book.id, secs); });
 player.on('end', () => { status('Fim do livro'); if (reader.book && !reader.book.finished) { reader.book.finished = true; reader.book.finishedAt = Date.now(); store.saveBook(reader.book); toast('Você terminou o livro! Que tal avaliá-lo?', 5000); } });
 player.on('sample-end', () => { status('Fim da amostra'); toast('Fim da amostra do 1º capítulo.', 4000); });

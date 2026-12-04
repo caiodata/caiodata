@@ -6,6 +6,7 @@
 const PIPER_VOICES = [
   { key: 'pt_BR-faber-medium', path: 'pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx', lang: 'pt', name: 'Faber — português (BR), masculina', size: '63 MB' },
   { key: 'pt_BR-edresson-low', path: 'pt/pt_BR/edresson/low/pt_BR-edresson-low.onnx', lang: 'pt', name: 'Edresson — português (BR), leve', size: '63 MB' },
+  { key: 'en_US-lessac-medium', path: 'en/en_US/lessac/medium/en_US-lessac-medium.onnx', lang: 'en', name: 'Lessac — English (US), female', size: '63 MB' },
   { key: 'en_US-hfc_female-medium', path: 'en/en_US/hfc_female/medium/en_US-hfc_female-medium.onnx', lang: 'en', name: 'HFC — English (US), female', size: '63 MB' },
   { key: 'en_US-ryan-medium', path: 'en/en_US/ryan/medium/en_US-ryan-medium.onnx', lang: 'en', name: 'Ryan — English (US), male', size: '63 MB' },
   { key: 'es_MX-claude-high', path: 'es/es_MX/claude/high/es_MX-claude-high.onnx', lang: 'es', name: 'Claude — español (MX)', size: '63 MB' },
@@ -18,7 +19,10 @@ const CLAUDE_VOICES = [
 ];
 /* Voz embutida nos arquivos do app (pasta voice/): funciona dentro do Claude, sem acesso à internet externa. */
 // O modelo (63 MB) e os dados de pronúncia ficam como assets do artefato, em zips sem compressão.
-const EMBEDDED = { 'pt_BR-faber-medium': { config: 'faber.onnx.json', parts: ['/_blob/9cdce83f89384906ecf7ee71949b5c28', '/_blob/ebe61d6bc30fbd82f5891f195b86830e', '/_blob/97eadfb28b7858403c115cd414248f9b'], size: 63201294 } };
+const EMBEDDED = {
+  'pt_BR-faber-medium': { config: 'faber.onnx.json', parts: ['/_blob/9cdce83f89384906ecf7ee71949b5c28', '/_blob/ebe61d6bc30fbd82f5891f195b86830e', '/_blob/97eadfb28b7858403c115cd414248f9b'], size: 63201294 },
+  'en_US-lessac-medium': { config: 'lessac.onnx.json', parts: ['/_blob/bb9ab734f0ce4aa081fb1addc3c80a31', '/_blob/e8cc61a362bbaa095b27b1a9b98b1969', '/_blob/63c7e1d38db5e684ad0cea0b63c365ab'], size: 63201294 },
+};
 const ESPEAK_ZIP = '/_blob/2465dd3b553d2a9f4a0a05b8973a914d';
 export { PIPER_VOICES, CLAUDE_VOICES, EMBEDDED };
 
@@ -75,12 +79,16 @@ class SystemEngine {
 class NeuralEngine {
   constructor(player) {
     this.p = player; this.name = 'neural';
-    this.audio = player.audio; this.cache = new Map(); this.pending = new Map(); this.seq = 0; this.worker = null; this.loadedKey = null;
+    this.audio = player.audio; this.cache = new Map(); this.ready = new Map(); this.pending = new Map(); this.seq = 0; this.worker = null; this.loadedKey = null;
   }
   static available() { return !!window.Worker && typeof WebAssembly === 'object'; }
   voices(lang) {
     // dentro do Claude só a voz embutida no app (a rede externa é bloqueada)
-    if (window.__inArtifact) return PIPER_VOICES.filter((v) => EMBEDDED[v.key]).map((v) => ({ key: v.key, name: v.name + ' · embutida no app' }));
+    if (window.__inArtifact) {
+      const emb = PIPER_VOICES.filter((v) => EMBEDDED[v.key]);
+      emb.sort((a, b) => (b.lang === lang) - (a.lang === lang));
+      return emb.map((v) => ({ key: v.key, name: v.name + ' · embutida no app' }));
+    }
     const l = PIPER_VOICES.filter((v) => v.lang === lang);
     return (l.length ? l : PIPER_VOICES).map((v) => ({ key: v.key, name: v.name + ' · ' + v.size }));
   }
@@ -100,7 +108,7 @@ class NeuralEngine {
       const job = this.pending.get(m.id); if (!job) return;
       this.pending.delete(m.id);
       if (m.type === 'error') job.rej(m.message === 'cancelled' ? new Cancelled() : new Error(m.message));
-      else if (m.type === 'audio') job.res(URL.createObjectURL(new Blob([m.buf], { type: 'audio/wav' })));
+      else if (m.type === 'audio') job.res(m.buf);
       else job.res(m);
     };
     this.worker.onerror = (e) => { for (const j of this.pending.values()) j.rej(new Error('Falha na voz neural: ' + (e.message || 'worker'))); this.pending.clear(); this.worker = null; };
@@ -119,43 +127,66 @@ class NeuralEngine {
     await this._call({ type: 'load', key, path: v.path });
     this.loadedKey = key;
   }
+  /* Cada trecho vira um WAV (ArrayBuffer). `ready` guarda os já gerados, para montar lotes sem esperar. */
   get(text) {
     if (!this.cache.has(text)) {
-      const pr = this._call({ type: 'synth', text });
-      pr.catch(() => this.cache.delete(text));
+      const pr = this._call({ type: 'synth', text }).then((u) => { this.ready.set(text, u); return u; });
+      pr.catch(() => { this.cache.delete(text); this.ready.delete(text); });
       this.cache.set(text, pr);
     }
     return this.cache.get(text);
   }
-  prefetch(texts) {
-    for (const t of texts) this.get(t);
-    // mantém o cache pequeno
-    if (this.cache.size > 30) for (const k of [...this.cache.keys()].slice(0, this.cache.size - 30)) { const pr = this.cache.get(k); this.cache.delete(k); pr.then((u) => URL.revokeObjectURL(u), () => {}); }
-  }
+  isReady(text) { return this.ready.has(text); }
+  forget(text) { this.cache.delete(text); this.ready.delete(text); }
   clearCache() {
     if (this.worker) this.worker.postMessage({ type: 'cancel' });
-    for (const pr of this.cache.values()) pr.then((u) => URL.revokeObjectURL(u), () => {});
-    this.cache.clear();
+    this.cache.clear(); this.ready.clear();
   }
-  async say(text) {
-    await this.ensure();
-    const url = await this.get(text);
-    if (this.stopped) throw new Cancelled();
+  static secs(buf) { return (buf.byteLength - 44) / 2 / new DataView(buf).getUint32(24, true); }
+  /** Junta vários WAVs (mesmo formato) num só arquivo: menos trocas de arquivo = o celular não corta o áudio com a tela desligada. */
+  static join(bufs) {
+    const total = bufs.reduce((n, b) => n + b.byteLength - 44, 0);
+    const out = new Uint8Array(44 + total);
+    out.set(new Uint8Array(bufs[0], 0, 44));
+    const v = new DataView(out.buffer);
+    v.setUint32(4, 36 + total, true); v.setUint32(40, total, true);
+    let o = 44; for (const b of bufs) { out.set(new Uint8Array(b, 44), o); o += b.byteLength - 44; }
+    return out.buffer;
+  }
+  _src(url, loop) {
+    const a = this.audio;
+    if (this.url) URL.revokeObjectURL(this.url);
+    this.url = url.startsWith('blob:') && url !== this.p.silent ? url : null;
+    a.loop = !!loop; a.src = url;
+    a.defaultPlaybackRate = this.p.rate; a.playbackRate = this.p.rate; a.preservesPitch = true;
+    return a.play();
+  }
+  /** Enquanto o próximo trecho é gerado, toca silêncio no mesmo player: o áudio nunca "acaba", então o celular não suspende a página. */
+  filler() { if (!this.fill) { this.fill = true; this._src(this.p.silent, true).catch(() => {}); } }
+  /** Toca um lote de trechos como um único arquivo; avisa quando cada trecho começa (para destacar o texto). */
+  playBatch(items, onIndex) {
+    const bufs = items.map((x) => this.ready.get(x.text));
+    const starts = []; let t = 0; for (const b of bufs) { starts.push(t); t += NeuralEngine.secs(b); }
     const a = this.audio;
     return new Promise((res, rej) => {
+      let idx = 0;
       this.cur = { rej };
-      a.onended = () => { this.cur = null; res(); };
-      a.onerror = () => { this.cur = null; rej(new Error('Falha ao tocar áudio')); };
-      a.src = url;
-      a.playbackRate = this.p.rate; a.preservesPitch = true;
-      a.play().then(() => this.p._started()).catch((e) => { this.cur = null; rej(e.name === 'NotAllowedError' ? new Error('Toque em ouvir para liberar o áudio') : e); });
+      const tick = () => { while (idx + 1 < starts.length && a.currentTime >= starts[idx + 1] - 0.05) { idx++; onIndex(idx); } };
+      a.ontimeupdate = tick;
+      a.onended = () => { a.ontimeupdate = null; this.cur = null; while (idx + 1 < starts.length) { idx++; onIndex(idx); } res(t); };
+      a.onerror = () => { if (this.fill) return; this.cur = null; rej(new Error('Falha ao tocar áudio')); };
+      this.fill = false;
+      onIndex(0);
+      this._src(URL.createObjectURL(new Blob([NeuralEngine.join(bufs)], { type: 'audio/wav' })), false)
+        .then(() => this.p._started())
+        .catch((e) => { this.cur = null; rej(e.name === 'NotAllowedError' ? new Error('Toque em ouvir para liberar o áudio') : e); });
     });
   }
   pause() { this.audio.pause(); }
   resume() { return this.audio.play(); }
   canResume() { return !!this.cur && this.audio.src && this.audio.paused && !this.audio.ended; }
-  stop() { this.audio.pause(); if (this.cur) { const r = this.cur.rej; this.cur = null; r(new Cancelled()); } }
-  setRate(r) { this.audio.playbackRate = r; }
+  stop() { this.fill = false; this.audio.pause(); this.audio.loop = false; if (this.cur) { const r = this.cur.rej; this.cur = null; r(new Cancelled()); } }
+  setRate(r) { this.audio.defaultPlaybackRate = r; this.audio.playbackRate = r; }
 }
 
 /* ---------------- motor: voz do Claude ---------------- */
@@ -264,20 +295,13 @@ export class Player {
 
   async _run(token) {
     const e = this.engine;
+    if (e.name === 'neural') return this._runNeural(token);
     this.setState('loading', e.name === 'neural' && !e.loadedKey ? 'Preparando a voz neural…' : '');
     try {
       while (token === this.token) {
         const text = await this.textAt(this.pos);
         if (text == null) { const n = await this.next(this.pos); if (!n) break; this.pos = n; continue; }
         this.emit('pos', this.pos);
-        if (e.name === 'neural') {
-          await e.ensure();
-          // pede os próximos trechos já, para tocar sem pausas (e com a tela bloqueada)
-          const ahead = []; let q = this.pos;
-          // vários trechos adiantados: com a tela desligada o áudio segue sem esperar a geração
-          for (let i = 0; i < 8; i++) { q = await this.next(q); if (!q) break; const t = await this.textAt(q); if (t) ahead.push(t); }
-          e.get(text); e.prefetch(ahead);
-        }
         if (token !== this.token) return;
         await e.say(text);
         if (token !== this.token) return;
@@ -286,6 +310,67 @@ export class Player {
         if (this.sleep && this.sleep.type === 'until' && n.page > this.sleep.page) { this.sleep = null; this.emit('sleep', null); this.pause(); this.emit('sample-end'); return; }
         if (this.sleep && this.sleep.type === 'page' && n.page !== this.pos.page) { this.pos = n; this.emit('pos', n); this.sleep = null; this.emit('sleep', null); this.pause(); return; }
         this.pos = n;
+      }
+      if (token === this.token) { this.stop(); this.emit('end'); }
+    } catch (err) {
+      if (err && err.cancelled) return;
+      if (token !== this.token) return;
+      console.error(err);
+      this.stop();
+      this.emit('error', err.message || String(err));
+    }
+  }
+
+  /* voz neural: fila de trechos gerados adiantados, tocados em lotes contínuos (bom para tela desligada) */
+  async _runNeural(token) {
+    const e = this.engines.neural;
+    this.setState('loading', e.loadedKey ? '' : 'Preparando a voz neural…');
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (x) {}
+    e.filler(); // segura a sessão de áudio desde já (o toque em ouvir libera o player)
+    const q = [];
+    let tail = null, done = false, filling = false;
+    const LOOKAHEAD = 16;
+    const refill = async () => {
+      if (filling) return; filling = true;
+      try {
+        while (token === this.token && !done && q.length < LOOKAHEAD) {
+          let p = tail ? await this.next(tail) : this.pos;
+          if (!p) { done = true; break; }
+          tail = p;
+          const text = await this.textAt(p);
+          if (text && text.trim()) { q.push({ pos: p, text }); e.get(text); }
+        }
+      } finally { filling = false; }
+    };
+    try {
+      await e.ensure();
+      if (token !== this.token) return;
+      await refill();
+      while (token === this.token) {
+        if (!q.length) { if (done) break; await refill(); if (!q.length) break; }
+        const head = q[0];
+        if (!e.isReady(head.text)) {
+          e.filler();
+          if (this.state === 'playing') this.emit('status', 'Gerando a voz…');
+          await e.get(head.text);
+          if (token !== this.token) return;
+        }
+        // lote: tudo que já está pronto, até ~45 s (e respeitando o fim de página/amostra do timer)
+        const batch = [head]; let dur = NeuralEngine.secs(e.ready.get(head.text));
+        for (let i = 1; i < q.length && dur < 45 && e.isReady(q[i].text); i++) {
+          if (this.sleep && (this.sleep.type === 'page' || this.sleep.type === 'until') && q[i].pos.page !== head.pos.page) break;
+          batch.push(q[i]); dur += NeuralEngine.secs(e.ready.get(q[i].text));
+        }
+        await e.playBatch(batch, (i) => { this.pos = batch[i].pos; this.emit('pos', this.pos); refill(); });
+        if (token !== this.token) return;
+        q.splice(0, batch.length);
+        for (const b of batch) if (!q.some((x) => x.text === b.text)) e.forget(b.text);
+        refill();
+        const last = batch[batch.length - 1].pos;
+        const n = q[0] ? q[0].pos : await this.next(last);
+        if (!n) { if (!q.length && done) break; continue; }
+        if (this.sleep && this.sleep.type === 'until' && n.page > this.sleep.page) { this.sleep = null; this.emit('sleep', null); this.pause(); this.emit('sample-end'); return; }
+        if (this.sleep && this.sleep.type === 'page' && n.page !== last.page) { this.pos = n; this.emit('pos', n); this.sleep = null; this.emit('sleep', null); this.pause(); return; }
       }
       if (token === this.token) { this.stop(); this.emit('end'); }
     } catch (err) {
