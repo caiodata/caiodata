@@ -13,4 +13,13 @@ tmp=$(mktemp -d)
 cp "$tmp"/onnxruntime-web-1.18.0/dist/ort.wasm.min.js "$tmp"/onnxruntime-web-1.18.0/dist/ort-wasm-simd.wasm ort/
 cp "$tmp"/diffusionstudio-piper-wasm-1.0.0/build/piper_phonemize.{js,wasm,data} .
 rm -rf "$tmp"
-ls -la
+# o modelo e os dados de pronúncia sobem como assets do artefato (upload_asset), em zips sem compressão;
+# depois atualize os ids /_blob/ em js/player.js (EMBEDDED e ESPEAK_ZIP)
+mkdir -p ../voice-assets
+python3 - <<'PY'
+import zipfile
+for i in range(3):
+    with zipfile.ZipFile(f'../voice-assets/faber-{i}.zip','w',zipfile.ZIP_STORED) as z: z.write(f'faber.onnx.part{i}', f'faber.onnx.part{i}')
+with zipfile.ZipFile('../voice-assets/espeak.zip','w',zipfile.ZIP_STORED) as z: z.write('piper_phonemize.data','piper_phonemize.data')
+PY
+ls -la . ../voice-assets

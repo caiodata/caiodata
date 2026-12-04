@@ -17,7 +17,9 @@ const CLAUDE_VOICES = [
   { key: 'rounded', name: 'Rounded — suave' },
 ];
 /* Voz embutida nos arquivos do app (pasta voice/): funciona dentro do Claude, sem acesso à internet externa. */
-const EMBEDDED = { 'pt_BR-faber-medium': { config: 'faber.onnx.json', parts: ['faber.onnx.part0', 'faber.onnx.part1', 'faber.onnx.part2'], size: 63201294 } };
+// O modelo (63 MB) e os dados de pronúncia ficam como assets do artefato, em zips sem compressão.
+const EMBEDDED = { 'pt_BR-faber-medium': { config: 'faber.onnx.json', parts: ['/_blob/9cdce83f89384906ecf7ee71949b5c28', '/_blob/ebe61d6bc30fbd82f5891f195b86830e', '/_blob/97eadfb28b7858403c115cd414248f9b'], size: 63201294 } };
+const ESPEAK_ZIP = '/_blob/2465dd3b553d2a9f4a0a05b8973a914d';
 export { PIPER_VOICES, CLAUDE_VOICES, EMBEDDED };
 
 function silentWavUrl() {
@@ -88,8 +90,9 @@ class NeuralEngine {
     if (window.__inArtifact) {
       const base = new URL('../voice/', import.meta.url).href;
       const local = {};
-      for (const [k, v] of Object.entries(EMBEDDED)) local[k] = { config: base + v.config, parts: v.parts.map((p) => base + p), size: v.size };
-      this.worker.postMessage({ type: 'config', ort: base + 'ort/', ph: base + 'piper_phonemize', local });
+      const abs = (p) => new URL(p, p.startsWith('/') ? location.href : base).href;
+      for (const [k, v] of Object.entries(EMBEDDED)) local[k] = { config: abs(v.config), parts: v.parts.map(abs), size: v.size };
+      this.worker.postMessage({ type: 'config', ort: base + 'ort/', ph: base + 'piper_phonemize', local, espeakZip: abs(ESPEAK_ZIP) });
     }
     this.worker.onmessage = (e) => {
       const m = e.data;

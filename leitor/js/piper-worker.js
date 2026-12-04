@@ -5,7 +5,20 @@
 let ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/';
 let PH = 'https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize';
 let HF = 'https://huggingface.co/diffusionstudio/piper-voices/resolve/main/';
-let LOCAL = null; // {key: {config, parts:[...]}} para vozes embutidas
+let LOCAL = null; // {key: {config, parts:[...], zipped}} para vozes embutidas
+let ESPEAK_ZIP = null, espeakUrl = null;
+/** Extrai o primeiro arquivo de um .zip sem compressão (como os gerados para a voz embutida). */
+function unzipStored(buf) {
+  const d = new DataView(buf);
+  if (d.getUint32(0, true) !== 0x04034b50) return new Uint8Array(buf);
+  let eocd = buf.byteLength - 22;
+  while (eocd >= 0 && d.getUint32(eocd, true) !== 0x06054b50) eocd--;
+  const cd = d.getUint32(eocd + 16, true);
+  if (d.getUint16(cd + 10, true) !== 0) throw new Error('zip comprimido não suportado');
+  const size = d.getUint32(cd + 20, true), lho = d.getUint32(cd + 42, true);
+  const off = lho + 30 + d.getUint16(lho + 26, true) + d.getUint16(lho + 28, true);
+  return new Uint8Array(buf, off, size);
+}
 let libsLoaded = false;
 function loadLibs() {
   if (libsLoaded) return;
@@ -54,8 +67,9 @@ async function fetchParts(key, urls, onProgress) {
   if (hit) return hit;
   const bufs = []; let done = 0, total = 0;
   for (const u of urls) {
-    const b = await fetchCached(u, (l, t) => onProgress && onProgress(done + l, total || (t ? t * urls.length : 0)));
-    bufs.push(new Uint8Array(b)); done += b.byteLength; total = Math.max(total, done);
+    const raw = await fetchCached(u, (l, t) => onProgress && onProgress(done + l, total || (t ? t * urls.length : 0)));
+    const b = unzipStored(raw);
+    bufs.push(b); done += b.byteLength; total = Math.max(total, done);
   }
   const all = new Uint8Array(done); let o = 0;
   for (const b of bufs) { all.set(b, o); o += b.length; }
@@ -65,12 +79,17 @@ async function fetchParts(key, urls, onProgress) {
 
 async function getPhonemizer() {
   if (phon) return phon;
+  if (ESPEAK_ZIP && !espeakUrl) {
+    let data = await idbGet('espeak');
+    if (!data) { const z = unzipStored(await fetchCached(ESPEAK_ZIP)); data = z.slice().buffer; await idbPut('espeak', data); }
+    espeakUrl = URL.createObjectURL(new Blob([data]));
+  }
   const lines = [];
   const mod = await createPiperPhonemize({
     print: (l) => lines.push(l),
     printErr: () => {},
     noInitialRun: true,
-    locateFile: (f) => f.endsWith('.wasm') ? PH + '.wasm' : f.endsWith('.data') ? PH + '.data' : f,
+    locateFile: (f) => f.endsWith('.wasm') ? PH + '.wasm' : f.endsWith('.data') ? (espeakUrl || PH + '.data') : f,
   });
   phon = { mod, lines };
   return phon;
@@ -162,7 +181,7 @@ async function pump() {
 
 onmessage = (e) => {
   const m = e.data;
-  if (m.type === 'config') { if (m.ort) ORT = m.ort; if (m.ph) PH = m.ph; if (m.hf) HF = m.hf; LOCAL = m.local || null; return; }
+  if (m.type === 'config') { if (m.ort) ORT = m.ort; if (m.ph) PH = m.ph; if (m.hf) HF = m.hf; LOCAL = m.local || null; ESPEAK_ZIP = m.espeakZip || null; return; }
   if (m.type === 'cancel') {
     for (let i = queue.length - 1; i >= 0; i--) if (queue[i].type === 'synth') { postMessage({ type: 'error', id: queue[i].id, message: 'cancelled' }); queue.splice(i, 1); }
     return;
