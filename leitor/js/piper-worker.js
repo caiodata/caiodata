@@ -145,13 +145,13 @@ async function load(key, path) {
   voiceKey = key;
 }
 
-async function synth(text) {
+async function synth(text, rate) {
   const ids = await phonemize(text, config.espeak.voice);
   const inf = config.inference || {};
   const feeds = {
     input: new ort.Tensor('int64', BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
     input_lengths: new ort.Tensor('int64', BigInt64Array.from([BigInt(ids.length)]), [1]),
-    scales: new ort.Tensor('float32', Float32Array.from([inf.noise_scale ?? 0.667, inf.length_scale ?? 1, inf.noise_w ?? 0.8]), [3]),
+    scales: new ort.Tensor('float32', Float32Array.from([inf.noise_scale ?? 0.667, (inf.length_scale ?? 1) / Math.max(0.5, Math.min(2.5, rate || 1)), inf.noise_w ?? 0.8]), [3]),
   };
   if (config.num_speakers > 1) feeds.sid = new ort.Tensor('int64', BigInt64Array.from([0n]), [1]);
   const out = await session.run(feeds);
@@ -169,7 +169,7 @@ async function pump() {
         postMessage({ type: 'loaded', id: job.id, key: job.key });
       } else if (job.type === 'synth') {
         if (!session) throw new Error('Voz não carregada');
-        const buf = await synth(job.text);
+        const buf = await synth(job.text, job.rate);
         postMessage({ type: 'audio', id: job.id, buf }, [buf]);
       }
     } catch (e) {

@@ -79,7 +79,7 @@ class SystemEngine {
 class NeuralEngine {
   constructor(player) {
     this.p = player; this.name = 'neural';
-    this.audio = player.audio; this.cache = new Map(); this.ready = new Map(); this.pending = new Map(); this.seq = 0; this.worker = null; this.loadedKey = null;
+    this.audio = player.audio; this.pending = new Map(); this.seq = 0; this.worker = null; this.loadedKey = null;
   }
   static available() { return !!window.Worker && typeof WebAssembly === 'object'; }
   voices(lang) {
@@ -127,66 +127,85 @@ class NeuralEngine {
     await this._call({ type: 'load', key, path: v.path });
     this.loadedKey = key;
   }
-  /* Cada trecho vira um WAV (ArrayBuffer). `ready` guarda os já gerados, para montar lotes sem esperar. */
-  get(text) {
-    if (!this.cache.has(text)) {
-      const pr = this._call({ type: 'synth', text }).then((u) => { this.ready.set(text, u); return u; });
-      pr.catch(() => { this.cache.delete(text); this.ready.delete(text); });
-      this.cache.set(text, pr);
+  /* ---------- reprodução contínua com Web Audio ----------
+     Um único fluxo de áudio que nunca termina: o AudioContext manda o som para um <audio> (srcObject),
+     e cada frase gerada é agendada no tempo exato logo depois da anterior. Não há troca de arquivo,
+     então o Chrome/Android não tem onde "cortar" com a tela desligada; e vários minutos ficam agendados adiantados. */
+  unlock() {
+    // chamado direto do toque em "ouvir" (gesto do usuário)
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (x) {}
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AC({ latencyHint: 'playback' });
+      this.out = this.ctx.createGain(); this.out.gain.value = 1;
+      this.viaElement = false;
+      try {
+        if (this.ctx.createMediaStreamDestination && 'srcObject' in this.audio) {
+          this.dest = this.ctx.createMediaStreamDestination();
+          this.out.connect(this.dest);
+          this.audio.srcObject = this.dest.stream;
+          this.viaElement = true;
+        }
+      } catch (x) { this.viaElement = false; }
+      if (!this.viaElement) this.out.connect(this.ctx.destination);
+      this.srcs = []; this.timeline = []; this.endTime = 0; this.lastIdx = -1;
     }
-    return this.cache.get(text);
+    this.ctx.resume().catch(() => {});
+    // o mesmo <audio> pode ter sido usado por outro player (ex.: testar voz): reaponta para o nosso fluxo
+    if (this.viaElement && this.audio.srcObject !== this.dest.stream) { this.audio.removeAttribute('src'); this.audio.srcObject = this.dest.stream; }
+    if (this.viaElement) {
+      this.audio.play().catch(() => {
+        // sem o <audio>, toca direto pelo Web Audio
+        try { this.out.disconnect(); } catch (x) {}
+        this.out.connect(this.ctx.destination); this.viaElement = false;
+      });
+    }
   }
-  isReady(text) { return this.ready.has(text); }
-  forget(text) { this.cache.delete(text); this.ready.delete(text); }
-  clearCache() {
+  synth(text) { return this._call({ type: 'synth', text, rate: this.p.rate }); }
+  /** Converte o WAV gerado e agenda logo após o que já está na fila. */
+  schedule(buf, pos, gap = 0.12) {
+    const ctx = this.ctx, v = new DataView(buf), rate = v.getUint32(24, true), n = (buf.byteLength - 44) >> 1;
+    const ab = ctx.createBuffer(1, n, rate), ch = ab.getChannelData(0);
+    for (let i = 0; i < n; i++) ch[i] = v.getInt16(44 + i * 2, true) / 32768;
+    const src = ctx.createBufferSource(); src.buffer = ab; src.connect(this.out);
+    const start = Math.max(ctx.currentTime + 0.08, this.endTime);
+    src.start(start);
+    this.endTime = start + ab.duration + gap;
+    this.srcs.push(src);
+    src.onended = () => { const i = this.srcs.indexOf(src); if (i >= 0) this.srcs.splice(i, 1); };
+    this.timeline.push({ start, end: start + ab.duration, pos });
+    this._track();
+    return start;
+  }
+  /** Quantos segundos de fala já estão agendados à frente. */
+  ahead() { return this.ctx ? Math.max(0, this.endTime - this.ctx.currentTime) : 0; }
+  /** Acompanha o tempo do áudio para destacar o trecho certo no texto. */
+  _track() {
+    if (this.tracker) return;
+    this.tracker = setInterval(() => {
+      if (!this.ctx) return;
+      const t = this.ctx.currentTime;
+      while (this.timeline.length > 1 && this.timeline[1].start <= t) { this.timeline.shift(); this.lastIdx = -1; }
+      const cur = this.timeline[0];
+      if (cur && cur.start <= t && this.lastIdx !== cur.start) { this.lastIdx = cur.start; this.onPos && this.onPos(cur.pos); }
+      if (cur && t > this.endTime + 0.05 && this.onDrained) { const f = this.onDrained; this.onDrained = null; f(); }
+    }, 200);
+  }
+  /** Resolve quando tudo o que foi agendado terminou de tocar. */
+  drained() { return new Promise((res) => { if (!this.ctx || this.ahead() <= 0.05) return res(); this.onDrained = res; }); }
+  get active() { return !!this.ctx && this.ctx.state === 'running' && this.ahead() > 0; }
+  pause() { if (this.ctx) this.ctx.suspend().catch(() => {}); }
+  resume() { this.unlock(); return Promise.resolve(); }
+  canResume() { return !!this.ctx && this.ctx.state === 'suspended' && this.ahead() > 0; }
+  stop() {
+    for (const s of this.srcs || []) { try { s.onended = null; s.stop(); } catch (x) {} }
+    this.srcs = []; this.timeline = []; this.lastIdx = -1;
+    if (this.ctx) { this.endTime = this.ctx.currentTime; if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {}); }
+    if (this.onDrained) { const f = this.onDrained; this.onDrained = null; f(); }
     if (this.worker) this.worker.postMessage({ type: 'cancel' });
-    this.cache.clear(); this.ready.clear();
   }
-  static secs(buf) { return (buf.byteLength - 44) / 2 / new DataView(buf).getUint32(24, true); }
-  /** Junta vários WAVs (mesmo formato) num só arquivo: menos trocas de arquivo = o celular não corta o áudio com a tela desligada. */
-  static join(bufs) {
-    const total = bufs.reduce((n, b) => n + b.byteLength - 44, 0);
-    const out = new Uint8Array(44 + total);
-    out.set(new Uint8Array(bufs[0], 0, 44));
-    const v = new DataView(out.buffer);
-    v.setUint32(4, 36 + total, true); v.setUint32(40, total, true);
-    let o = 44; for (const b of bufs) { out.set(new Uint8Array(b, 44), o); o += b.byteLength - 44; }
-    return out.buffer;
-  }
-  _src(url, loop) {
-    const a = this.audio;
-    if (this.url) URL.revokeObjectURL(this.url);
-    this.url = url.startsWith('blob:') && url !== this.p.silent ? url : null;
-    a.loop = !!loop; a.src = url;
-    a.defaultPlaybackRate = this.p.rate; a.playbackRate = this.p.rate; a.preservesPitch = true;
-    return a.play();
-  }
-  /** Enquanto o próximo trecho é gerado, toca silêncio no mesmo player: o áudio nunca "acaba", então o celular não suspende a página. */
-  filler() { if (!this.fill) { this.fill = true; this._src(this.p.silent, true).catch(() => {}); } }
-  /** Toca um lote de trechos como um único arquivo; avisa quando cada trecho começa (para destacar o texto). */
-  playBatch(items, onIndex) {
-    const bufs = items.map((x) => this.ready.get(x.text));
-    const starts = []; let t = 0; for (const b of bufs) { starts.push(t); t += NeuralEngine.secs(b); }
-    const a = this.audio;
-    return new Promise((res, rej) => {
-      let idx = 0;
-      this.cur = { rej };
-      const tick = () => { while (idx + 1 < starts.length && a.currentTime >= starts[idx + 1] - 0.05) { idx++; onIndex(idx); } };
-      a.ontimeupdate = tick;
-      a.onended = () => { a.ontimeupdate = null; this.cur = null; while (idx + 1 < starts.length) { idx++; onIndex(idx); } res(t); };
-      a.onerror = () => { if (this.fill) return; this.cur = null; rej(new Error('Falha ao tocar áudio')); };
-      this.fill = false;
-      onIndex(0);
-      this._src(URL.createObjectURL(new Blob([NeuralEngine.join(bufs)], { type: 'audio/wav' })), false)
-        .then(() => this.p._started())
-        .catch((e) => { this.cur = null; rej(e.name === 'NotAllowedError' ? new Error('Toque em ouvir para liberar o áudio') : e); });
-    });
-  }
-  pause() { this.audio.pause(); }
-  resume() { return this.audio.play(); }
-  canResume() { return !!this.cur && this.audio.src && this.audio.paused && !this.audio.ended; }
-  stop() { this.fill = false; this.audio.pause(); this.audio.loop = false; if (this.cur) { const r = this.cur.rej; this.cur = null; r(new Cancelled()); } }
-  setRate(r) { this.audio.defaultPlaybackRate = r; this.audio.playbackRate = r; }
+  clearCache() { if (this.worker) this.worker.postMessage({ type: 'cancel' }); }
+  setRate() {}
 }
 
 /* ---------------- motor: voz do Claude ---------------- */
@@ -223,7 +242,7 @@ export class Player {
   setRate(r) {
     this.rate = r;
     const e = this.engine;
-    if (e.name === 'neural') e.setRate(r);
+    if (e.name === 'neural' && (this.state === 'playing' || this.state === 'loading')) this.jump(this.pos); // a velocidade entra na geração da voz
     if (e.name === 'claude') e.t.setRate?.(e.rate(r)).catch?.(() => {});
     if ('mediaSession' in navigator && navigator.mediaSession.setPositionState) try { navigator.mediaSession.setPositionState(); } catch (e) {}
   }
@@ -259,6 +278,7 @@ export class Player {
     if (this.state === 'playing' || this.state === 'loading') return;
     const e = this.engine;
     if (!e) { this.emit('error', 'Nenhuma voz disponível neste navegador.'); return; }
+    if (e.name === 'neural') e.unlock(); // precisa acontecer ainda dentro do toque
     if (this.state === 'paused' && e.name === 'neural' && e.canResume()) { this.setState('playing'); this._startTick(); e.resume().catch(() => {}); return; }
     if (this.state === 'paused' && e.name === 'claude' && e.t.active()) { this.setState('playing'); this._startTick(); e.t.resume().catch(() => this._claudeRun(++this.token)); return; }
     const token = ++this.token;
@@ -271,7 +291,7 @@ export class Player {
   pause() {
     if (this.state !== 'playing' && this.state !== 'loading') return;
     const e = this.engine;
-    if (e.name === 'neural' && e.cur) { e.pause(); this.setState('paused'); this._stopTick(); return; }
+    if (e.name === 'neural' && e.ahead() > 0) { e.pause(); this.setState('paused'); this._stopTick(); return; }
     if (e.name === 'claude') { e.t.pause().catch(() => {}); this.setState('paused'); this._stopTick(); return; }
     this.token++; e.stop(); this.setState('paused'); this._stopTick();
     if (this.keepAlive) this.keepAlive.pause();
@@ -325,54 +345,41 @@ export class Player {
   async _runNeural(token) {
     const e = this.engines.neural;
     this.setState('loading', e.loadedKey ? '' : 'Preparando a voz neural…');
-    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (x) {}
-    e.filler(); // segura a sessão de áudio desde já (o toque em ouvir libera o player)
-    const q = [];
-    let tail = null, done = false, filling = false;
-    const LOOKAHEAD = 16;
-    const refill = async () => {
-      if (filling) return; filling = true;
-      try {
-        while (token === this.token && !done && q.length < LOOKAHEAD) {
-          let p = tail ? await this.next(tail) : this.pos;
-          if (!p) { done = true; break; }
-          tail = p;
-          const text = await this.textAt(p);
-          if (text && text.trim()) { q.push({ pos: p, text }); e.get(text); }
-        }
-      } finally { filling = false; }
-    };
+    const AHEAD_MAX = 15 * 60; // até 15 min de fala agendados (~40 MB de memória)
+    let first = true, p = this.pos;
+    e.onPos = (pos) => { if (token !== this.token) return; this.pos = pos; this.emit('pos', pos); };
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     try {
       await e.ensure();
-      if (token !== this.token) return;
-      await refill();
       while (token === this.token) {
-        if (!q.length) { if (done) break; await refill(); if (!q.length) break; }
-        const head = q[0];
-        if (!e.isReady(head.text)) {
-          e.filler();
-          if (this.state === 'playing') this.emit('status', 'Gerando a voz…');
-          await e.get(head.text);
+        if (!p) { // fim do livro: espera tocar o que falta
+          await e.drained();
+          if (token === this.token) { this.stop(); this.emit('end'); }
+          return;
+        }
+        // timer de amostra/fim de página: para de gerar no limite e pausa quando o áudio chegar lá
+        const lim = this.sleep && (this.sleep.type === 'until' ? this.sleep.page : this.sleep.type === 'page' ? this.pos.page : null);
+        if (lim != null && p.page > lim) {
+          await e.drained();
           if (token !== this.token) return;
+          const wasUntil = this.sleep && this.sleep.type === 'until';
+          this.sleep = null; this.emit('sleep', null);
+          this.stop(); this.pos = p; this.emit('pos', p);
+          if (wasUntil) this.emit('sample-end');
+          return;
         }
-        // lote: tudo que já está pronto, até ~45 s (e respeitando o fim de página/amostra do timer)
-        const batch = [head]; let dur = NeuralEngine.secs(e.ready.get(head.text));
-        for (let i = 1; i < q.length && dur < 45 && e.isReady(q[i].text); i++) {
-          if (this.sleep && (this.sleep.type === 'page' || this.sleep.type === 'until') && q[i].pos.page !== head.pos.page) break;
-          batch.push(q[i]); dur += NeuralEngine.secs(e.ready.get(q[i].text));
+        if (e.ahead() > AHEAD_MAX) { await wait(2000); continue; }
+        const text = await this.textAt(p);
+        if (text && text.trim()) {
+          if (!first && e.ahead() < 0.3 && this.state === 'playing') this.emit('status', 'Gerando a voz…');
+          const buf = await e.synth(text);
+          if (token !== this.token) return;
+          e.schedule(buf, p);
+          if (first) { first = false; this._started(); }
+          else if (this.state === 'playing') this.emit('status', null);
         }
-        await e.playBatch(batch, (i) => { this.pos = batch[i].pos; this.emit('pos', this.pos); refill(); });
-        if (token !== this.token) return;
-        q.splice(0, batch.length);
-        for (const b of batch) if (!q.some((x) => x.text === b.text)) e.forget(b.text);
-        refill();
-        const last = batch[batch.length - 1].pos;
-        const n = q[0] ? q[0].pos : await this.next(last);
-        if (!n) { if (!q.length && done) break; continue; }
-        if (this.sleep && this.sleep.type === 'until' && n.page > this.sleep.page) { this.sleep = null; this.emit('sleep', null); this.pause(); this.emit('sample-end'); return; }
-        if (this.sleep && this.sleep.type === 'page' && n.page !== last.page) { this.pos = n; this.emit('pos', n); this.sleep = null; this.emit('sleep', null); this.pause(); return; }
+        p = await this.next(p);
       }
-      if (token === this.token) { this.stop(); this.emit('end'); }
     } catch (err) {
       if (err && err.cancelled) return;
       if (token !== this.token) return;

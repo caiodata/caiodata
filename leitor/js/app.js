@@ -732,7 +732,7 @@ player.on('claude-hidden', () => {
   const onVis = () => { if (!document.hidden) offer(); };
   if (document.hidden) document.addEventListener('visibilitychange', onVis); else offer();
 });
-player.on('status', (m) => status(m));
+player.on('status', (m) => status(m || (player.state === 'playing' ? engineLabel() : '')));
 player.on('listen', (secs) => { if (reader.book) store.addListen(reader.book.id, secs); });
 player.on('end', () => { status('Fim do livro'); if (reader.book && !reader.book.finished) { reader.book.finished = true; reader.book.finishedAt = Date.now(); store.saveBook(reader.book); toast('Você terminou o livro! Que tal avaliá-lo?', 5000); } });
 player.on('sample-end', () => { status('Fim da amostra'); toast('Fim da amostra do 1º capítulo.', 4000); });
