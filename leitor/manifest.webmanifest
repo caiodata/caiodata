@@ -1,0 +1,16 @@
+{
+  "name": "Folha — Leitor e Audiolivros",
+  "short_name": "Folha",
+  "description": "Leia e ouça seus PDFs com voz IA, biblioteca e métricas.",
+  "start_url": "./#biblioteca",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fbfaf7",
+  "theme_color": "#fbfaf7",
+  "lang": "pt-BR",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

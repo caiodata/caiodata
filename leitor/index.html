@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-reader-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Folha — Leitor e Audiolivros</title>
+<meta name="description" content="Leitor de PDFs com voz IA, biblioteca e métricas de leitura.">
+<meta name="theme-color" content="#fbfaf7">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=Lora:ital,wght@0,400;0,600;1,400&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ============ Barra lateral / navegação ============ -->
+  <nav class="nav glass-panel" aria-label="Principal">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 5.5c4-1.2 7.4-.6 10 1.8v20c-2.6-2.4-6-3-10-1.8z" fill="currentColor" opacity=".9"/><path d="M26 5.5c-4-1.2-7.4-.6-10 1.8v20c2.6-2.4 6-3 10-1.8z" fill="currentColor" opacity=".45"/></svg>
+      <span>Folha</span>
+    </div>
+    <a href="#biblioteca" class="nav-link" data-view="biblioteca">
+      <svg viewBox="0 0 24 24"><path d="M4 4h4v16H4zM10 4h4v16h-4zM16.5 4.6l3.8-1 3.7 15.4-3.8 1z" transform="scale(.92) translate(1 1)"/></svg>
+      <span>Biblioteca</span>
+    </a>
+    <a href="#metricas" class="nav-link" data-view="metricas">
+      <svg viewBox="0 0 24 24"><path d="M4 20V10h3v10zM10.5 20V4h3v16zM17 20v-7h3v7z"/></svg>
+      <span>Métricas</span>
+    </a>
+    <a href="#ajustes" class="nav-link" data-view="ajustes">
+      <svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 4.6.1-1.1-.1-1.1 2-1.6-2-3.4-2.4.9a8 8 0 0 0-1.9-1.1L15.7 3h-3.9l-.4 2.6c-.7.3-1.3.6-1.9 1.1L7.1 5.8l-2 3.4 2 1.6-.1 1.2.1 1.1-2 1.6 2 3.4 2.4-.9c.6.5 1.2.8 1.9 1.1l.4 2.7h3.9l.4-2.6c.7-.3 1.3-.7 1.9-1.1l2.4.9 2-3.4z"/></svg>
+      <span>Ajustes</span>
+    </a>
+    <div class="nav-foot" id="syncState" aria-live="polite"></div>
+  </nav>
+
+  <main id="main">
+
+    <!-- ============ Biblioteca ============ -->
+    <section class="view" id="view-biblioteca" hidden>
+      <header class="view-head">
+        <div>
+          <h1>Biblioteca</h1>
+          <p class="sub" id="libSummary">Seus livros, prontos para ler ou ouvir.</p>
+        </div>
+        <label class="btn glass primary" for="fileInput">
+          <svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+          <span>Adicionar PDF</span>
+        </label>
+        <input type="file" id="fileInput" accept="application/pdf,.pdf" multiple hidden>
+      </header>
+
+      <div class="lib-tools">
+        <div class="search glass">
+          <svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 0 1 5.6 11.2l5 5-1.4 1.4-5-5A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg>
+          <input id="search" type="search" placeholder="Buscar título ou autor" autocomplete="off">
+        </div>
+        <div class="chips" role="tablist" id="filterChips">
+          <button class="chip glass active" data-filter="all">Todos</button>
+          <button class="chip glass" data-filter="reading">Lendo</button>
+          <button class="chip glass" data-filter="unread">Não iniciados</button>
+          <button class="chip glass" data-filter="done">Concluídos</button>
+          <button class="chip glass" data-filter="fav">Favoritos</button>
+        </div>
+        <select id="sortSel" class="glass select" aria-label="Ordenar">
+          <option value="recent">Lidos recentemente</option>
+          <option value="added">Adicionados recentemente</option>
+          <option value="title">Título (A–Z)</option>
+          <option value="progress">Progresso</option>
+          <option value="pages">Nº de páginas</option>
+        </select>
+      </div>
+
+      <div id="continueCard"></div>
+      <div class="grid" id="bookGrid"></div>
+
+      <div class="empty" id="libEmpty" hidden>
+        <div class="empty-art" aria-hidden="true">
+          <svg viewBox="0 0 200 140"><rect x="30" y="30" width="52" height="84" rx="4" class="ea1"/><rect x="74" y="20" width="56" height="96" rx="4" class="ea2"/><rect x="122" y="34" width="48" height="80" rx="4" class="ea3"/><rect x="20" y="114" width="160" height="6" rx="3" class="ea4"/></svg>
+        </div>
+        <h2>Sua estante está vazia</h2>
+        <p>Arraste um PDF para cá ou toque em <b>Adicionar PDF</b>. Livros com texto selecionável podem ser lidos em voz alta.</p>
+      </div>
+      <div class="drop-hint" id="dropHint" hidden><div>Solte os PDFs para adicioná-los</div></div>
+    </section>
+
+    <!-- ============ Métricas ============ -->
+    <section class="view" id="view-metricas" hidden>
+      <header class="view-head">
+        <div>
+          <h1 id="statsTitle">Sua semana</h1>
+          <p class="sub" id="statsRange"></p>
+        </div>
+        <div class="week-nav">
+          <button class="icon-btn glass" id="weekPrev" aria-label="Semana anterior"><svg viewBox="0 0 24 24"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+          <button class="icon-btn glass" id="weekNext" aria-label="Próxima semana"><svg viewBox="0 0 24 24"><path d="M8.6 5.4 10 4l8 8-8 8-1.4-1.4 6.6-6.6z"/></svg></button>
+        </div>
+      </header>
+      <div class="kpis" id="kpis"></div>
+      <div class="charts">
+        <div class="card">
+          <h3>Minutos ouvidos por dia</h3>
+          <div class="bars" id="chartListen"></div>
+        </div>
+        <div class="card">
+          <h3>Páginas lidas por dia</h3>
+          <div class="bars alt" id="chartPages"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Livros nesta semana</h3>
+        <div id="perBook"></div>
+      </div>
+      <div class="card">
+        <h3>Ao longo do tempo</h3>
+        <div class="heat" id="heat"></div>
+        <p class="hint">Cada quadrado é um dia das últimas 18 semanas; mais escuro = mais tempo com livros (lendo ou ouvindo).</p>
+      </div>
+    </section>
+
+    <!-- ============ Ajustes ============ -->
+    <section class="view" id="view-ajustes" hidden>
+      <header class="view-head"><div><h1>Ajustes</h1><p class="sub">Aparência, voz e armazenamento.</p></div></header>
+      <div class="settings">
+        <div class="card">
+          <h3>Tema</h3>
+          <div class="theme-pick" id="themePick"></div>
+        </div>
+        <div class="card">
+          <h3>Voz da leitura</h3>
+          <div id="engineList" class="engine-list"></div>
+          <div class="row-field">
+            <label for="voiceSel">Voz</label>
+            <select id="voiceSel" class="glass select"></select>
+          </div>
+          <div class="row-field">
+            <label for="rateSet">Velocidade <output id="rateSetOut">1.0×</output></label>
+            <input type="range" id="rateSet" min="0.6" max="2" step="0.05" value="1">
+          </div>
+          <button class="btn glass" id="voiceTest"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg><span>Testar voz</span></button>
+          <p class="hint" id="engineNote"></p>
+        </div>
+        <div class="card">
+          <h3>Armazenamento e nuvem</h3>
+          <p id="storageInfo" class="muted"></p>
+          <button class="btn glass" id="exportStats"><span>Copiar métricas (JSON)</span></button>
+        </div>
+        <div class="card">
+          <h3>Ouvir com a tela desligada</h3>
+          <ul class="tips">
+            <li><b>Voz neural (no aparelho)</b> gera o áudio localmente e toca como um audiolivro: continua com a tela bloqueada e aparece nos controles de mídia do celular.</li>
+            <li>Instale o app: no celular, menu do navegador → <i>Adicionar à tela inicial</i>; no computador, ícone de instalar na barra de endereço.</li>
+            <li>Vozes do sistema funcionam bem no computador e no Android; no iPhone elas param quando a tela bloqueia — prefira a voz neural.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Leitor ============ -->
+    <section class="view reader" id="view-leitor" hidden>
+      <header class="reader-top glass-bar">
+        <button class="icon-btn glass" id="rBack" aria-label="Voltar à biblioteca"><svg viewBox="0 0 24 24"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+        <div class="r-title"><b id="rTitle"></b><span id="rMeta"></span></div>
+        <div class="seg glass" role="tablist" aria-label="Modo">
+          <button id="modeText" class="active" aria-pressed="true">Texto</button>
+          <button id="modePdf" aria-pressed="false">Original</button>
+        </div>
+        <button class="icon-btn glass" id="rType" aria-label="Fonte e aparência"><span class="aa">Aa</span></button>
+      </header>
+
+      <div class="type-panel glass-sheet" id="typePanel" hidden>
+        <div class="tp-row">
+          <span>Tamanho</span>
+          <div class="stepper">
+            <button class="icon-btn glass" id="fsDown" aria-label="Diminuir fonte"><span class="aa sm">A</span></button>
+            <output id="fsOut">20</output>
+            <button class="icon-btn glass" id="fsUp" aria-label="Aumentar fonte"><span class="aa lg">A</span></button>
+          </div>
+        </div>
+        <div class="tp-row col">
+          <span>Fonte</span>
+          <div class="font-pick" id="fontPick"></div>
+        </div>
+        <div class="tp-row">
+          <span>Entrelinha</span>
+          <input type="range" id="lhRange" min="1.3" max="2.2" step="0.05">
+        </div>
+        <div class="tp-row">
+          <span>Largura</span>
+          <input type="range" id="mwRange" min="28" max="48" step="1">
+        </div>
+        <div class="tp-row">
+          <span>Alinhamento</span>
+          <div class="seg glass small">
+            <button data-align="left" id="alLeft">Esquerda</button>
+            <button data-align="justify" id="alJust">Justificado</button>
+          </div>
+        </div>
+        <div class="tp-row col">
+          <span>Tema</span>
+          <div class="theme-pick compact" id="themePick2"></div>
+        </div>
+        <div class="tp-row">
+          <span>Brilho</span>
+          <input type="range" id="dimRange" min="0" max="0.6" step="0.02" aria-label="Reduzir brilho">
+        </div>
+      </div>
+
+      <div class="r-scroll" id="rScroll">
+        <article class="page-text" id="pageText"></article>
+        <div class="page-pdf" id="pagePdf" hidden><canvas id="pdfCanvas"></canvas></div>
+        <div class="page-turn">
+          <button class="btn glass" id="pgPrev"><svg viewBox="0 0 24 24"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg><span>Anterior</span></button>
+          <span class="muted" id="pgLabel"></span>
+          <button class="btn glass" id="pgNext"><span>Próxima</span><svg viewBox="0 0 24 24"><path d="M8.6 5.4 10 4l8 8-8 8-1.4-1.4 6.6-6.6z"/></svg></button>
+        </div>
+      </div>
+
+      <div class="dim" id="dimLayer" aria-hidden="true"></div>
+
+      <footer class="player glass-bar" id="player">
+        <div class="pl-progress">
+          <input type="range" id="pgSlider" min="1" max="1" value="1" aria-label="Página">
+          <div class="pl-labels"><span id="pgNow"></span><span id="pgLeft"></span></div>
+        </div>
+        <div class="pl-row">
+          <button class="pill glass" id="rateBtn" aria-label="Velocidade">1.0×</button>
+          <button class="icon-btn glass" id="plPrev" aria-label="Trecho anterior"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+          <button class="play glass" id="plPlay" aria-label="Ouvir"><svg class="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg><svg class="i-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg><span class="spin"></span></button>
+          <button class="icon-btn glass" id="plNext" aria-label="Próximo trecho"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
+          <button class="pill glass" id="sleepBtn" aria-label="Timer para dormir"><svg viewBox="0 0 24 24"><path d="M12.3 3a8.5 8.5 0 1 0 8.7 10.6A7 7 0 0 1 12.3 3z"/></svg><span id="sleepLbl">Timer</span></button>
+        </div>
+        <div class="pl-status" id="plStatus" aria-live="polite"></div>
+      </footer>
+
+      <div class="menu glass-sheet" id="sleepMenu" hidden></div>
+      <div class="menu glass-sheet" id="rateMenu" hidden></div>
+    </section>
+  </main>
+
+  <!-- Barra de abas (celular) -->
+  <nav class="tabbar glass-bar" aria-label="Abas">
+    <a href="#biblioteca" data-view="biblioteca"><svg viewBox="0 0 24 24"><path d="M4 4h4v16H4zM10 4h4v16h-4zM16.5 4.6l3.8-1 3.7 15.4-3.8 1z" transform="scale(.92) translate(1 1)"/></svg><span>Biblioteca</span></a>
+    <a href="#metricas" data-view="metricas"><svg viewBox="0 0 24 24"><path d="M4 20V10h3v10zM10.5 20V4h3v16zM17 20v-7h3v7z"/></svg><span>Métricas</span></a>
+    <a href="#ajustes" data-view="ajustes"><svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 4.6.1-1.1-.1-1.1 2-1.6-2-3.4-2.4.9a8 8 0 0 0-1.9-1.1L15.7 3h-3.9l-.4 2.6c-.7.3-1.3.6-1.9 1.1L7.1 5.8l-2 3.4 2 1.6-.1 1.2.1 1.1-2 1.6 2 3.4 2.4-.9c.6.5 1.2.8 1.9 1.1l.4 2.7h3.9l.4-2.6c.7-.3 1.3-.7 1.9-1.1l2.4.9 2-3.4z"/></svg><span>Ajustes</span></a>
+  </nav>
+
+  <!-- Diálogo genérico -->
+  <div class="modal" id="modal" hidden>
+    <div class="modal-card glass-sheet" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <h3 id="modalTitle"></h3>
+      <div id="modalBody"></div>
+      <div class="modal-actions" id="modalActions"></div>
+    </div>
+  </div>
+
+  <div class="toast glass" id="toast" role="status" hidden></div>
+  <div class="import glass-sheet" id="importBox" hidden><div class="ib-title" id="ibTitle"></div><div class="ib-bar"><i id="ibBar"></i></div></div>
+  <audio id="audioEl" preload="auto" playsinline></audio>
+  <audio id="keepAlive" loop playsinline></audio>
+</div>
+
+<script src="vendor/pdf.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
