@@ -720,6 +720,17 @@ player.on('pos', (pos) => {
   player.setMeta({ title: reader.book.title, author: reader.book.author, cover: reader.book.cover, page: pos.page });
   clearTimeout(reader.posT); reader.posT = setTimeout(() => reader.saveProgress(), 1500);
 });
+player.on('claude-hidden', () => {
+  // ao voltar para a página, oferece trocar para a voz que continua com a tela desligada
+  const offer = async () => {
+    document.removeEventListener('visibilitychange', onVis);
+    if (!player.engines.neural) return;
+    const r = await modal({ title: 'A leitura parou', html: '<p>A voz do Claude não toca com a tela desligada ou com a página oculta. A <b>voz neural</b> continua tocando nesses casos (e aparece nos controles de mídia do celular).</p>', actions: [{ label: 'Agora não', value: null }, { label: 'Usar voz neural e continuar', value: 'ok', primary: true }] });
+    if (r === 'ok') { store.saveSettings({ engine: 'neural' }); syncVoicePrefs(); player.play(); }
+  };
+  const onVis = () => { if (!document.hidden) offer(); };
+  if (document.hidden) document.addEventListener('visibilitychange', onVis); else offer();
+});
 player.on('listen', (secs) => { if (reader.book) store.addListen(reader.book.id, secs); });
 player.on('end', () => { status('Fim do livro'); if (reader.book && !reader.book.finished) { reader.book.finished = true; reader.book.finishedAt = Date.now(); store.saveBook(reader.book); toast('Você terminou o livro! Que tal avaliá-lo?', 5000); } });
 player.on('sample-end', () => { status('Fim da amostra'); toast('Fim da amostra do 1º capítulo.', 4000); });
@@ -782,8 +793,8 @@ function renderSettings() {
   applyLook();
   const lang = reader.book?.lang || 'pt';
   const engines = [
-    { key: 'neural', name: 'Voz neural no aparelho', note: window.__inArtifact ? 'Disponível no app instalado (fora do Claude), onde pode baixar o modelo de voz.' : 'Natural, funciona offline depois do download (~63 MB por voz) e continua tocando com a tela bloqueada.' },
-    { key: 'claude', name: 'Voz do Claude', note: window.__inArtifact ? 'Vozes do Claude, sem download. Funciona no navegador do computador (Chrome/Edge) enquanto a página está aberta.' : 'Disponível quando o app é aberto pelo Claude.' },
+    { key: 'neural', name: 'Voz neural no aparelho (tela desligada)', note: window.__inArtifact ? 'Voz Faber, em português, embutida no app: gerada no seu aparelho e tocada como áudio, então continua com a tela desligada e aparece nos controles de mídia. Na 1ª vez carrega cerca de 90 MB; depois fica guardada.' : 'Natural, funciona offline depois do download (~63 MB por voz) e continua tocando com a tela bloqueada.' },
+    { key: 'claude', name: 'Voz do Claude', note: window.__inArtifact ? 'Vozes do Claude, sem download, só no navegador do computador (Chrome/Edge). Para quando a página fica oculta ou a tela apaga.' : 'Disponível quando o app é aberto pelo Claude.' },
     { key: 'system', name: 'Vozes do sistema', note: 'Instantâneas, usam as vozes do seu aparelho. No iPhone param quando a tela bloqueia.' },
   ];
   $('#engineList').innerHTML = engines.map((e) => `<label class="engine ${engineAvailable(e.key) ? '' : 'off'}"><input type="radio" name="eng" value="${e.key}" ${player.engineName === e.key ? 'checked' : ''} ${engineAvailable(e.key) ? '' : 'disabled'}><b>${e.name}</b><small>${e.note}</small></label>`).join('');

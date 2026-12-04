@@ -1,24 +1,37 @@
 /* Voz neural no aparelho (Piper VITS via onnxruntime-web).
    Roda num Web Worker: baixa o modelo de voz uma vez, guarda no Cache Storage
    e gera WAV para cada trecho de texto. Nada sai do aparelho além do download. */
-const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/';
-const PH = 'https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize';
-const HF = 'https://huggingface.co/diffusionstudio/piper-voices/resolve/main/';
-
-importScripts(ORT + 'ort.wasm.min.js', PH + '.js');
-ort.env.wasm.wasmPaths = ORT;
-ort.env.wasm.numThreads = 1;
+// Endereços padrão (app instalado fora do Claude); dentro do Claude o app manda os arquivos embutidos via 'config'.
+let ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/';
+let PH = 'https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize';
+let HF = 'https://huggingface.co/diffusionstudio/piper-voices/resolve/main/';
+let LOCAL = null; // {key: {config, parts:[...]}} para vozes embutidas
+let libsLoaded = false;
+function loadLibs() {
+  if (libsLoaded) return;
+  importScripts(ORT + 'ort.wasm.min.js', PH + '.js');
+  ort.env.wasm.wasmPaths = ORT;
+  ort.env.wasm.numThreads = 1;
+  libsLoaded = true;
+}
 
 let session = null, config = null, voiceKey = null, phon = null, loading = null;
 const queue = [];
 let busy = false;
 
+function idb() {
+  return new Promise((res) => {
+    try { const r = indexedDB.open('folha-voice', 1); r.onupgradeneeded = () => r.result.createObjectStore('f'); r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch (e) { res(null); }
+  });
+}
+async function idbGet(k) { const d = await idb(); if (!d) return null; return new Promise((res) => { try { const q = d.transaction('f').objectStore('f').get(k); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch (e) { res(null); } }); }
+async function idbPut(k, v) { const d = await idb(); if (!d) return; return new Promise((res) => { try { const t = d.transaction('f', 'readwrite'); t.objectStore('f').put(v, k); t.oncomplete = res; t.onerror = res; } catch (e) { res(); } }); }
+
 async function fetchCached(url, onProgress) {
   let cache = null;
   try { cache = await caches.open('folha-voices-v1'); } catch (e) {}
   if (cache) {
-    const hit = await cache.match(url);
-    if (hit) return hit.arrayBuffer();
+    try { const hit = await cache.match(url); if (hit) return hit.arrayBuffer(); } catch (e) {}
   }
   const res = await fetch(url);
   if (!res.ok) throw new Error('Falha ao baixar ' + url.split('/').pop() + ' (' + res.status + ')');
@@ -34,6 +47,20 @@ async function fetchCached(url, onProgress) {
   const blob = new Blob(parts);
   if (cache) { try { await cache.put(url, new Response(blob)); } catch (e) {} }
   return blob.arrayBuffer();
+}
+/** Modelo embutido em partes: junta tudo e guarda no IndexedDB para abrir instantâneo das próximas vezes. */
+async function fetchParts(key, urls, onProgress) {
+  const hit = await idbGet('model:' + key);
+  if (hit) return hit;
+  const bufs = []; let done = 0, total = 0;
+  for (const u of urls) {
+    const b = await fetchCached(u, (l, t) => onProgress && onProgress(done + l, total || (t ? t * urls.length : 0)));
+    bufs.push(new Uint8Array(b)); done += b.byteLength; total = Math.max(total, done);
+  }
+  const all = new Uint8Array(done); let o = 0;
+  for (const b of bufs) { all.set(b, o); o += b.length; }
+  await idbPut('model:' + key, all.buffer);
+  return all.buffer;
 }
 
 async function getPhonemizer() {
@@ -81,11 +108,18 @@ function toWav(samples, rate) {
 
 async function load(key, path) {
   if (voiceKey === key && session) return;
+  loadLibs();
   session = null; config = null; voiceKey = null;
-  const base = HF + path;
-  const cfgBuf = await fetchCached(base + '.json');
-  config = JSON.parse(new TextDecoder().decode(cfgBuf));
-  const model = await fetchCached(base, (l, t) => postMessage({ type: 'progress', loaded: l, total: t }));
+  let model;
+  const progress = (l, t) => postMessage({ type: 'progress', loaded: l, total: t });
+  if (LOCAL && LOCAL[key]) {
+    config = JSON.parse(new TextDecoder().decode(await fetchCached(LOCAL[key].config)));
+    model = await fetchParts(key, LOCAL[key].parts, (l, t) => progress(l, LOCAL[key].size || t));
+  } else {
+    const base = HF + path;
+    config = JSON.parse(new TextDecoder().decode(await fetchCached(base + '.json')));
+    model = await fetchCached(base, progress);
+  }
   postMessage({ type: 'progress', loaded: 1, total: 1, phase: 'init' });
   session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'] });
   await getPhonemizer();
@@ -128,6 +162,7 @@ async function pump() {
 
 onmessage = (e) => {
   const m = e.data;
+  if (m.type === 'config') { if (m.ort) ORT = m.ort; if (m.ph) PH = m.ph; if (m.hf) HF = m.hf; LOCAL = m.local || null; return; }
   if (m.type === 'cancel') {
     for (let i = queue.length - 1; i >= 0; i--) if (queue[i].type === 'synth') { postMessage({ type: 'error', id: queue[i].id, message: 'cancelled' }); queue.splice(i, 1); }
     return;

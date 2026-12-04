@@ -16,7 +16,9 @@ const CLAUDE_VOICES = [
   { key: 'glassy', name: 'Glassy — clara' },
   { key: 'rounded', name: 'Rounded — suave' },
 ];
-export { PIPER_VOICES, CLAUDE_VOICES };
+/* Voz embutida nos arquivos do app (pasta voice/): funciona dentro do Claude, sem acesso à internet externa. */
+const EMBEDDED = { 'pt_BR-faber-medium': { config: 'faber.onnx.json', parts: ['faber.onnx.part0', 'faber.onnx.part1', 'faber.onnx.part2'], size: 63201294 } };
+export { PIPER_VOICES, CLAUDE_VOICES, EMBEDDED };
 
 function silentWavUrl() {
   const rate = 8000, n = rate * 2, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
@@ -73,14 +75,22 @@ class NeuralEngine {
     this.p = player; this.name = 'neural';
     this.audio = player.audio; this.cache = new Map(); this.pending = new Map(); this.seq = 0; this.worker = null; this.loadedKey = null;
   }
-  static available() { return !!window.Worker && !!window.caches && !window.__inArtifact; }
+  static available() { return !!window.Worker && typeof WebAssembly === 'object'; }
   voices(lang) {
+    // dentro do Claude só a voz embutida no app (a rede externa é bloqueada)
+    if (window.__inArtifact) return PIPER_VOICES.filter((v) => EMBEDDED[v.key]).map((v) => ({ key: v.key, name: v.name + ' · embutida no app' }));
     const l = PIPER_VOICES.filter((v) => v.lang === lang);
     return (l.length ? l : PIPER_VOICES).map((v) => ({ key: v.key, name: v.name + ' · ' + v.size }));
   }
   _w() {
     if (this.worker) return this.worker;
     this.worker = new Worker(new URL('./piper-worker.js', import.meta.url));
+    if (window.__inArtifact) {
+      const base = new URL('../voice/', import.meta.url).href;
+      const local = {};
+      for (const [k, v] of Object.entries(EMBEDDED)) local[k] = { config: base + v.config, parts: v.parts.map((p) => base + p), size: v.size };
+      this.worker.postMessage({ type: 'config', ort: base + 'ort/', ph: base + 'piper_phonemize', local });
+    }
     this.worker.onmessage = (e) => {
       const m = e.data;
       if (m.type === 'progress') { this.p.emit('download', m); return; }
@@ -98,7 +108,8 @@ class NeuralEngine {
     return new Promise((res, rej) => { this.pending.set(id, { res, rej }); this._w().postMessage({ ...msg, id }); });
   }
   async ensure() {
-    const key = this.p.voiceKey && PIPER_VOICES.find((v) => v.key === this.p.voiceKey) ? this.p.voiceKey : this.voices(this.p.lang)[0].key;
+    const ok = this.voices(this.p.lang).map((v) => v.key);
+    const key = this.p.voiceKey && ok.includes(this.p.voiceKey) ? this.p.voiceKey : ok[0];
     if (this.loadedKey === key) return;
     const v = PIPER_VOICES.find((x) => x.key === key);
     this.clearCache();
@@ -116,7 +127,7 @@ class NeuralEngine {
   prefetch(texts) {
     for (const t of texts) this.get(t);
     // mantém o cache pequeno
-    if (this.cache.size > 24) for (const k of [...this.cache.keys()].slice(0, this.cache.size - 24)) { const pr = this.cache.get(k); this.cache.delete(k); pr.then((u) => URL.revokeObjectURL(u), () => {}); }
+    if (this.cache.size > 30) for (const k of [...this.cache.keys()].slice(0, this.cache.size - 30)) { const pr = this.cache.get(k); this.cache.delete(k); pr.then((u) => URL.revokeObjectURL(u), () => {}); }
   }
   clearCache() {
     if (this.worker) this.worker.postMessage({ type: 'cancel' });
@@ -260,7 +271,8 @@ export class Player {
           await e.ensure();
           // pede os próximos trechos já, para tocar sem pausas (e com a tela bloqueada)
           const ahead = []; let q = this.pos;
-          for (let i = 0; i < 4; i++) { q = await this.next(q); if (!q) break; const t = await this.textAt(q); if (t) ahead.push(t); }
+          // vários trechos adiantados: com a tela desligada o áudio segue sem esperar a geração
+          for (let i = 0; i < 8; i++) { q = await this.next(q); if (!q) break; const t = await this.textAt(q); if (t) ahead.push(t); }
           e.get(text); e.prefetch(ahead);
         }
         if (token !== this.token) return;
@@ -295,9 +307,10 @@ export class Player {
       if (state === 'speaking' && this.state !== 'playing') { this.setState('playing'); this._startTick(); }
       if (state === 'idle' && (this.state === 'playing' || this.state === 'loading')) {
         this._stopTick();
+        if (reason === 'hidden') this.emit('claude-hidden');
         if (reason === 'completed' && !e.more) { this.setState('idle'); this.emit('end'); }
         else if (reason !== 'replaced' && reason !== 'completed') {
-          this.setState('idle', { viewer_stopped: 'Leitura interrompida.', hidden: 'A voz do Claude para quando a página fica oculta.', rate_limited: 'Limite de voz atingido; tente em instantes.', not_granted: 'Leitura em voz alta desativada para este app.', time_limit: 'Pausa longa demais; toque em ouvir para continuar.' }[reason] || '');
+          this.setState('idle', { viewer_stopped: 'Leitura interrompida.', hidden: 'A voz do Claude parou porque a tela apagou ou a página ficou oculta.', rate_limited: 'Limite de voz atingido; tente em instantes.', not_granted: 'Leitura em voz alta desativada para este app.', time_limit: 'Pausa longa demais; toque em ouvir para continuar.' }[reason] || '');
         }
       }
     });
