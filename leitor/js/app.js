@@ -1,6 +1,7 @@
 import { store, dayKey } from './store.js';
 import { chunkText, detectLang } from './pdftext.js';
 import { importFile, openBookFile, ACCEPT, FORMATS_LABEL } from './docs.js';
+import { importComics, renderShelf, bindShelf, viewer, bindViewer, isComicArchiveName, isImageName, resumeCloud } from './comics.js';
 import { Player, PIPER_VOICES } from './player.js';
 
 window.__inArtifact = !!(window.claude && typeof window.claude.use === 'function');
@@ -68,20 +69,26 @@ document.addEventListener('click', (e) => {
 let curView = null;
 function route() {
   const h = (location.hash || '#biblioteca').slice(1);
-  const isBook = h.startsWith('livro-');
-  const view = isBook ? 'leitor' : ['biblioteca', 'descobrir', 'metricas', 'ajustes'].includes(h) ? h : 'biblioteca';
+  const isBook = h.startsWith('livro-'), isComic = h.startsWith('hq-');
+  if (isBook && store.books.get(h.slice(6))?.kind === 'comic') { location.replace('#hq-' + h.slice(6)); return; }
+  const view = isBook ? 'leitor' : isComic ? 'hq' : ['biblioteca', 'quadrinhos', 'descobrir', 'metricas', 'ajustes'].includes(h) ? h : 'biblioteca';
   for (const v of $$('.view')) v.hidden = v.id !== 'view-' + view;
   for (const a of $$('[data-view]')) a.classList.toggle('active', a.dataset.view === view);
   if (curView === 'leitor' && view !== 'leitor') reader.leave();
+  if (curView === 'hq' && view !== 'hq') viewer.close();
   curView = view;
   document.body.classList.toggle('in-reader', view === 'leitor');
+  document.body.classList.toggle('in-comic', view === 'hq');
+  for (const a of $$('[data-view]')) a.classList.toggle('active', a.dataset.view === (view === 'hq' ? 'quadrinhos' : view));
   if (view === 'biblioteca') renderLibrary();
   if (view === 'metricas') renderStats();
   if (view === 'ajustes') renderSettings();
   if (view === 'descobrir') renderDiscover();
+  if (view === 'quadrinhos') renderShelf();
   if (view !== 'leitor') { closeSheet(); notes.closePopover?.(); if (focus.on) focus.exit(); }
   if (isBook) reader.open(h.slice(6));
-  if (!isBook) window.scrollTo(0, 0);
+  if (isComic) viewer.open(h.slice(3));
+  if (!isBook && !isComic) { document.body.style.overflow = ''; window.scrollTo(0, 0); }
 }
 window.addEventListener('hashchange', route);
 
@@ -98,7 +105,7 @@ function bookStatus(b) { return b.finished ? 'done' : (b.progress && (b.progress
 function renderLibrary() {
   const s = S();
   $('#sortSel').value = s.sort;
-  const all = [...store.books.values()];
+  const all = [...store.books.values()].filter((b) => b.kind !== 'comic');
   let list = all.filter((b) => {
     if (query && !((b.title || '') + ' ' + (b.author || '')).toLowerCase().includes(query)) return false;
     if (filter === 'fav') return b.fav;
@@ -211,8 +218,16 @@ window.addEventListener('drop', (e) => { if (curView !== 'biblioteca') return; e
 
 async function importFiles(files) {
   if (!files.length) return;
+  // quadrinhos (CBZ/CBR/CB7/CBT e imagens soltas) vão para a estante de HQs
+  const comicFiles = files.filter((f) => isComicArchiveName(f.name) || isImageName(f.name));
+  if (comicFiles.length) {
+    files = files.filter((f) => !comicFiles.includes(f));
+    const n = await runComicImport(comicFiles);
+    if (n) toast(n === 1 ? 'Quadrinho adicionado na estante de Quadrinhos' : `${n} quadrinhos adicionados na estante de Quadrinhos`, 4500);
+    if (!files.length) return;
+  }
   const box = $('#importBox'), bar = $('#ibBar'); box.hidden = false;
-  let added = 0;
+  let added = 0, comicsAdded = 0;
   for (const [i, f] of files.entries()) {
     $('#ibTitle').textContent = `Importando ${i + 1} de ${files.length}: ${f.name}`;
     bar.style.width = '8%';
@@ -230,6 +245,11 @@ async function importFiles(files) {
       if (where === 'local:too_large') toast(`“${b.title}” tem mais de 20 MB: ficou salvo só neste aparelho.`, 5000);
       else if (!b.hasText) toast(`“${b.title}” parece ser digitalizado (sem texto). Dá para ver no modo Original, mas não ouvir.`, 6000);
     } catch (err) {
+      if (err && err.comic) { // ZIP de imagens: é um quadrinho
+        const n = await runComicImport([f], true);
+        if (n) { comicsAdded += n; toast('Este ZIP tem imagens: foi adicionado em Quadrinhos.', 4500); }
+        continue;
+      }
       console.error(err);
       const why = /password/i.test(err?.name + err?.message) ? ' (PDF protegido por senha)' : err?.message && !/^(TypeError|RangeError)/.test(err.name) ? ': ' + err.message : '';
       toast(`Não foi possível abrir ${f.name}${why}`, 7000);
@@ -237,7 +257,37 @@ async function importFiles(files) {
     renderLibrary();
   }
   box.hidden = true;
-  if (added) toast(added === 1 ? 'Livro adicionado à biblioteca' : `${added} livros adicionados`);
+  if (added) toast((added === 1 ? 'Livro adicionado à biblioteca' : `${added} livros adicionados`) + (comicsAdded ? ` · ${comicsAdded === 1 ? '1 quadrinho' : comicsAdded + ' quadrinhos'} em Quadrinhos` : ''));
+  else if (comicsAdded) toast(comicsAdded === 1 ? 'Quadrinho adicionado na estante de Quadrinhos' : `${comicsAdded} quadrinhos adicionados na estante de Quadrinhos`, 4500);
+}
+
+/* ---------------- quadrinhos ---------------- */
+async function runComicImport(files, nested) {
+  const box = $('#importBox'), bar = $('#ibBar'); box.hidden = false;
+  const n = await importComics(files, { onProgress: (i, total, name) => { $('#ibTitle').textContent = `Importando quadrinho ${i + 1} de ${total}: ${name}`; bar.style.width = Math.round((i + 0.5) / total * 100) + '%'; } });
+  if (!nested) box.hidden = true;
+  if (curView === 'quadrinhos') renderShelf();
+  return n;
+}
+$('#hqInput').addEventListener('change', async (e) => {
+  const files = [...e.target.files]; e.target.value = '';
+  if (!files.length) return;
+  const n = await runComicImport(files);
+  if (n) toast(n === 1 ? 'Quadrinho adicionado' : `${n} quadrinhos adicionados`);
+});
+bindShelf({ afterChange: () => {} });
+bindViewer({ onBack: () => { location.hash = '#quadrinhos'; } });
+{
+  let depth = 0;
+  window.addEventListener('dragenter', (e) => { if (curView !== 'quadrinhos' || !e.dataTransfer?.types?.includes('Files')) return; depth++; $('#hqDrop').hidden = false; });
+  window.addEventListener('dragleave', () => { if (curView !== 'quadrinhos') return; if (--depth <= 0) { depth = 0; $('#hqDrop').hidden = true; } });
+  window.addEventListener('dragover', (e) => { if (curView === 'quadrinhos') e.preventDefault(); });
+  window.addEventListener('drop', async (e) => {
+    if (curView !== 'quadrinhos') return;
+    e.preventDefault(); depth = 0; $('#hqDrop').hidden = true;
+    const n = await runComicImport([...e.dataTransfer.files]);
+    if (n) toast(n === 1 ? 'Quadrinho adicionado' : `${n} quadrinhos adicionados`);
+  });
 }
 
 /* ---------------- leitor ---------------- */
@@ -253,6 +303,7 @@ const reader = {
 
   async open(id) {
     const b = store.books.get(id);
+    if (b && b.kind === 'comic') { location.replace('#hq-' + id); return; }
     if (!b) { if (store.books.size || !store._booting) { toast('Livro não encontrado'); location.hash = '#biblioteca'; } return; }
     document.body.style.overflow = 'hidden';
     if (this.book && this.book.id === id && this.doc) { this.show(this.page); this.updateMeta(); return; }
@@ -536,6 +587,7 @@ const reader = {
 
 // tempo lendo: conta enquanto o leitor está aberto, visível, sem áudio e com atividade recente
 setInterval(() => {
+  if (curView === 'hq' && viewer.rec && !document.hidden && Date.now() - reader.lastActivity < 180000) { store.addRead(viewer.rec.id, 5); return; }
   if (curView !== 'leitor' || !reader.book || document.hidden) return;
   if (player.state === 'playing') return;
   if (Date.now() - reader.lastActivity > 180000) return;
@@ -808,10 +860,12 @@ function renderSettings() {
 async function renderStorage() {
   let est = '';
   try { const e = await navigator.storage.estimate(); est = `Neste aparelho: ${(e.usage / 1048576).toFixed(0)} MB usados.`; } catch (e) {}
-  const n = store.books.size, inCloud = [...store.books.values()].filter((b) => b.assetId).length;
+  const booksOnly = [...store.books.values()].filter((b) => b.kind !== 'comic');
+  const n = booksOnly.length, inCloud = booksOnly.filter((b) => b.assetId).length;
+  const cs = [...store.books.values()].filter((b) => b.kind === 'comic'), csCloud = cs.filter((b) => b.cloudDone).length;
   $('#storageInfo').textContent = store.cloudOn
-    ? `Sincronizado com a nuvem do Claude: biblioteca, progresso, ajustes e métricas acompanham você entre celular e computador. ${inCloud} de ${n} PDFs guardados na nuvem (até 20 MB cada). ${est}`
-    : `${n} ${n === 1 ? 'livro salvo' : 'livros salvos'} neste aparelho. ${est} Abra o app pelo Claude para sincronizar entre aparelhos.`;
+    ? `Sincronizado com a nuvem do Claude: biblioteca, progresso, ajustes e métricas acompanham você entre celular e computador. ${inCloud} de ${n} livros guardados na nuvem (até 20 MB cada)${cs.length ? `; ${csCloud} de ${cs.length} quadrinhos` : ''}. ${est}`
+    : `${n} ${n === 1 ? 'livro salvo' : 'livros salvos'}${cs.length ? ` e ${cs.length} ${cs.length === 1 ? 'quadrinho' : 'quadrinhos'}` : ''} neste aparelho. ${est} Abra o app pelo Claude para sincronizar entre aparelhos.`;
 }
 $('#engineList').addEventListener('change', (e) => { if (e.target.name === 'eng') { store.saveSettings({ engine: e.target.value }); syncVoicePrefs(); player.setEngine(e.target.value); renderSettings(); } });
 $('#voiceSel').addEventListener('change', (e) => {
@@ -873,7 +927,7 @@ function renderStats() {
   $('#statsTitle').textContent = weekOff === 0 ? 'Sua semana' : weekOff === -1 ? 'Semana passada' : 'Semana de ' + f(d0);
   $('#statsRange').textContent = `${f(d0)} – ${f(d6)} · ${w.l + w.r > 0 ? fmtMin(w.l + w.r) + ' com livros' : 'nenhuma leitura registrada ainda'}`;
   $('#weekNext').disabled = weekOff >= 0;
-  const done = [...store.books.values()].filter((b) => b.finished).length;
+  const done = [...store.books.values()].filter((b) => b.finished && b.kind !== 'comic').length;
   $('#kpis').innerHTML = [
     [Math.round(w.l / 60), 'minutos ouvidos', delta(w.l, prev.l)],
     [w.p, w.p === 1 ? 'página lida' : 'páginas lidas', delta(w.p, prev.p)],
@@ -923,7 +977,7 @@ async function renderHabits() {
   $('#goalVal').onchange = saveGoal; $('#goalType').onchange = saveGoal;
   // ritmo e gêneros
   const pc = habits.pace();
-  const cur = [...store.books.values()].filter((b) => !b.finished && b.lastOpenedAt).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
+  const cur = [...store.books.values()].filter((b) => b.kind !== 'comic' && !b.finished && b.lastOpenedAt).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
   const left = cur ? cur.pages - (cur.progress?.page || 1) : 0;
   $('#paceBox').innerHTML = `<div class="pace"><div><b>${pc.pph ? Math.round(pc.pph) : '—'}</b><span>páginas por hora</span></div><div><b>${Math.round(pc.minsPerDay)} min</b><span>média por dia (28 dias)</span></div></div>
     ${cur && pc.pph ? `<p class="hint" style="margin:-6px 0 14px">No seu ritmo, faltam cerca de <b>${fmtMin(left / pc.pph * 3600)}</b> para terminar “${esc(cur.title)}”.</p>` : ''}`;
@@ -983,7 +1037,7 @@ async function openSample(id, mode) {
 /* ---------------- descobrir ---------------- */
 let recs = null;
 function renderDiscover() {
-  const unread = [...store.books.values()].filter((b) => b.hasText !== false && !(b.progress && (b.progress.page > 1 || b.progress.para > 0)) && !b.finished);
+  const unread = [...store.books.values()].filter((b) => b.kind !== 'comic' && b.hasText !== false && !(b.progress && (b.progress.page > 1 || b.progress.para > 0)) && !b.finished);
   $('#sampleBox').innerHTML = unread.length ? `<div class="samples">${unread.map((b) => `<div class="smp"><div class="th">${b.cover ? `<img src="${esc(b.cover)}" alt="">` : ''}</div><div><b>${esc(b.title)}</b><div class="muted" style="font-size:13.5px">${esc(b.author || '')} ${b.genre ? '· ' + esc(b.genre) : ''}</div></div><div class="acts"><button class="btn glass sm" data-smp="read" data-id="${esc(b.id)}">Ler</button><button class="btn glass primary sm" data-smp="listen" data-id="${esc(b.id)}">Ouvir</button></div></div>`).join('')}</div>`
     : '<p class="muted">Todos os seus livros já foram começados. Adicione um PDF novo para experimentar o primeiro capítulo.</p>';
   $('#recBtn').hidden = !ai.aiAvailable() && !window.__inArtifact;
@@ -992,7 +1046,7 @@ function renderDiscover() {
 $('#sampleBox').addEventListener('click', (e) => { const b = e.target.closest('[data-smp]'); if (b) openSample(b.dataset.id, b.dataset.smp); });
 $('#recBtn').onclick = async () => {
   if (!ai.aiAvailable()) { toast(ai.NO_AI, 6000); return; }
-  const hist = [...store.books.values()].map((b) => `- ${b.title}${b.author ? ' — ' + b.author : ''}${b.genre ? ' [' + b.genre + ']' : ''}${b.rating ? ' nota ' + b.rating : ''}${b.finished ? ' (concluído)' : b.progress?.page > 1 ? ' (lendo)' : ''}`).join('\n') || '(biblioteca vazia — sugira clássicos variados)';
+  const hist = [...store.books.values()].map((b) => `- ${b.kind === 'comic' ? '[HQ] ' : ''}${b.title}${b.author ? ' — ' + b.author : ''}${b.genre ? ' [' + b.genre + ']' : ''}${b.rating ? ' nota ' + b.rating : ''}${b.finished ? ' (concluído)' : b.progress?.page > 1 ? ' (lendo)' : ''}`).join('\n') || '(biblioteca vazia — sugira clássicos variados)';
   $('#recBox').innerHTML = '<div class="card"><p class="muted thinking" style="margin:0">Analisando seu histórico…</p></div>';
   $('#recBtn').disabled = true;
   try {
@@ -1096,6 +1150,8 @@ store.onChange = (what) => {
   if (curView === 'biblioteca') renderLibrary();
   if (curView === 'metricas') renderStats();
   if (curView === 'ajustes') renderSettings();
+  if (curView === 'quadrinhos') renderShelf();
+  if (what === 'cloud') { resumeCloud(); if (curView === 'hq' && !viewer.rec) route(); }
   if (what === 'cloud') { applyLook(); syncVoicePrefs(); if (curView === 'leitor' && !reader.book) route(); }
 };
 

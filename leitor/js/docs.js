@@ -85,7 +85,12 @@ export async function importFile(file) {
   else if (e === 'odt' || (isZip && await zipHas(buf, 'content.xml'))) r = await parseOdt(buf);
   else if (['mobi', 'azw', 'azw3', 'prc', 'pdb'].includes(e) || isMobi(buf)) r = await parseMobi(buf);
   else if (e === 'doc') throw new Error('O formato .doc antigo do Word não é suportado. Salve como .docx (Arquivo → Salvar como) e adicione de novo.');
-  else if (isZip) throw new Error('Este arquivo compactado não é um livro reconhecido.');
+  else if (isZip) {
+    // ZIP cheio de imagens é quadrinho: o app manda para a estante de HQs
+    const imgs = [...zipIndex(buf).keys()].filter((n) => /\.(jpe?g|png|gif|webp|avif|bmp)$/i.test(n) && !/(^|\/)__MACOSX/.test(n));
+    if (imgs.length >= 2) throw Object.assign(new Error('quadrinho'), { comic: true });
+    throw new Error('Este arquivo compactado não é um livro reconhecido.');
+  }
   else {
     const text = decodeText(buf);
     if (/^\s*\{\\rtf/.test(text)) r = parseRtf(text);

@@ -61,13 +61,13 @@ export function pace() {
   return { pph: hours > 0.05 ? t.p / hours : 0, minsPerDay: (t.l + t.r) / 60 / 28 };
 }
 export function finishedIn(year, month) {
-  return [...store.books.values()].filter((b) => b.finished && b.finishedAt && new Date(b.finishedAt).getFullYear() === year && (month == null || new Date(b.finishedAt).getMonth() === month));
+  return [...store.books.values()].filter((b) => b.kind !== 'comic' && b.finished && b.finishedAt && new Date(b.finishedAt).getFullYear() === year && (month == null || new Date(b.finishedAt).getMonth() === month));
 }
 
 /* ---------- conquistas ---------- */
 export function achievements(noteCounts) {
   const all = totals();
-  const books = [...store.books.values()];
+  const books = [...store.books.values()].filter((b) => b.kind !== 'comic');
   const done = books.filter((b) => b.finished).length;
   const langs = new Set(books.map((b) => b.lang).filter(Boolean));
   const maxDay = Math.max(0, ...Object.keys(store.stats.days).map((k) => { const s = sumDay(k); return s.l + s.r; }));

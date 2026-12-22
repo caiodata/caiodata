@@ -30,6 +30,10 @@
       <svg viewBox="0 0 24 24"><path d="M4 4h4v16H4zM10 4h4v16h-4zM16.5 4.6l3.8-1 3.7 15.4-3.8 1z" transform="scale(.92) translate(1 1)"/></svg>
       <span>Biblioteca</span>
     </a>
+    <a href="#quadrinhos" class="nav-link" data-view="quadrinhos">
+      <svg viewBox="0 0 24 24"><path d="M3 4h8v7H3zm10 0h8v4h-8zM3 13h8v7H3zm10-3h8v10h-8z"/></svg>
+      <span>Quadrinhos</span>
+    </a>
     <a href="#descobrir" class="nav-link" data-view="descobrir">
       <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm3.9 6.1-2 5.8-5.8 2 2-5.8zM12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></svg>
       <span>Descobrir</span>
@@ -94,6 +98,52 @@
         <p>Arraste um livro para cá ou toque em <b>Adicionar livro</b>. Aceita PDF, EPUB, MOBI/AZW3 (Kindle sem DRM), DOCX, ODT, FB2, RTF, HTML, Markdown e TXT — todos podem ser lidos e ouvidos.</p>
       </div>
       <div class="drop-hint" id="dropHint" hidden><div>Solte os livros para adicioná-los</div></div>
+    </section>
+
+    <!-- ============ Quadrinhos (estante) ============ -->
+    <section class="view" id="view-quadrinhos" hidden>
+      <header class="view-head">
+        <div>
+          <h1>Quadrinhos</h1>
+          <p class="sub" id="hqSummary">Suas HQs, mangás e webtoons, separados dos livros.</p>
+        </div>
+        <label class="btn glass primary" for="hqInput">
+          <svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+          <span>Adicionar HQ</span>
+        </label>
+        <input type="file" id="hqInput" multiple hidden>
+      </header>
+      <div class="lib-tools" id="hqTools">
+        <div class="search glass">
+          <svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 0 1 5.6 11.2l5 5-1.4 1.4-5-5A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg>
+          <input id="hqSearch" type="search" placeholder="Buscar título, série ou autor" autocomplete="off">
+        </div>
+        <div class="chips" role="tablist" id="hqChips">
+          <button class="chip glass active" data-hqf="all">Todos</button>
+          <button class="chip glass" data-hqf="reading">Lendo</button>
+          <button class="chip glass" data-hqf="unread">Não lidos</button>
+          <button class="chip glass" data-hqf="done">Lidos</button>
+          <button class="chip glass" data-hqf="manga">Mangás</button>
+          <button class="chip glass" data-hqf="fav">Favoritos</button>
+        </div>
+        <select id="hqSort" class="glass select" aria-label="Ordenar quadrinhos">
+          <option value="recent">Lidos recentemente</option>
+          <option value="series">Por série</option>
+          <option value="added">Adicionados recentemente</option>
+          <option value="title">Título (A–Z)</option>
+          <option value="progress">Progresso</option>
+        </select>
+      </div>
+      <div id="hqContinue"></div>
+      <div id="hqGrid"></div>
+      <div class="empty" id="hqEmpty" hidden>
+        <div class="empty-art" aria-hidden="true">
+          <svg viewBox="0 0 200 140"><rect x="28" y="18" width="66" height="50" rx="4" class="ea1"/><rect x="100" y="18" width="72" height="30" rx="4" class="ea2"/><rect x="28" y="74" width="66" height="48" rx="4" class="ea3"/><rect x="100" y="54" width="72" height="68" rx="4" class="ea1"/><path d="M120 70h32v16l-10-6h-22z" fill="#fff" opacity=".85"/></svg>
+        </div>
+        <h2>Nenhum quadrinho ainda</h2>
+        <p>Toque em <b>Adicionar HQ</b> ou arraste os arquivos para cá. Aceita <b>CBZ</b>, CBT, ZIP de imagens, PDF e imagens soltas (JPG, PNG, WebP), que viram uma HQ só.</p>
+      </div>
+      <div class="drop-hint" id="hqDrop" hidden><div>Solte os quadrinhos para adicioná-los</div></div>
     </section>
 
     <!-- ============ Métricas ============ -->
@@ -331,6 +381,25 @@
     </section>
   </main>
 
+  <!-- ============ Leitor de quadrinhos ============ -->
+  <section class="view comic-view" id="view-hq" hidden>
+    <header class="hq-top glass-bar">
+      <button class="icon-btn glass" id="hqBack" aria-label="Voltar para os quadrinhos"><svg viewBox="0 0 24 24"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+      <div class="r-title"><b id="hqTitle"></b><span id="hqSub"></span></div>
+      <span class="hq-badge glass" id="hqDirBadge" hidden>Mangá ←</span>
+      <button class="icon-btn glass" id="hqFull" aria-label="Tela cheia"><svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z"/></svg></button>
+      <button class="icon-btn glass" id="hqMenuBtn" aria-label="Opções de leitura"><span class="aa">Aa</span></button>
+    </header>
+    <div class="menu glass-sheet hq-menu" id="hqMenu" hidden></div>
+    <div class="hq-stage" id="hqStage"><div class="hq-track" id="hqTrack"></div></div>
+    <button class="hq-side l icon-btn glass" id="hqPrevBtn" aria-label="Página anterior"><svg viewBox="0 0 24 24"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+    <button class="hq-side r icon-btn glass" id="hqNextBtn" aria-label="Próxima página"><svg viewBox="0 0 24 24"><path d="M8.6 5.4 10 4l8 8-8 8-1.4-1.4 6.6-6.6z"/></svg></button>
+    <footer class="hq-bottom glass-bar">
+      <div class="hq-thumbs" id="hqThumbs" aria-label="Miniaturas das páginas"></div>
+      <div class="hq-bar"><input type="range" id="hqSlider" min="1" max="1" value="1" aria-label="Página"><span id="hqLabel"></span></div>
+    </footer>
+  </section>
+
   <!-- Modo foco -->
   <div class="focus-bar glass-sheet" id="focusBar" hidden>
     <div><b id="pomoTime">25:00</b><span id="pomoPhase">Foco</span></div>
@@ -352,6 +421,7 @@
   <!-- Barra de abas (celular) -->
   <nav class="tabbar glass-bar" aria-label="Abas">
     <a href="#biblioteca" data-view="biblioteca"><svg viewBox="0 0 24 24"><path d="M4 4h4v16H4zM10 4h4v16h-4zM16.5 4.6l3.8-1 3.7 15.4-3.8 1z" transform="scale(.92) translate(1 1)"/></svg><span>Biblioteca</span></a>
+    <a href="#quadrinhos" data-view="quadrinhos"><svg viewBox="0 0 24 24"><path d="M3 4h8v7H3zm10 0h8v4h-8zM3 13h8v7H3zm10-3h8v10h-8z"/></svg><span>HQs</span></a>
     <a href="#descobrir" data-view="descobrir"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm3.9 6.1-2 5.8-5.8 2 2-5.8zM12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></svg><span>Descobrir</span></a>
     <a href="#metricas" data-view="metricas"><svg viewBox="0 0 24 24"><path d="M4 20V10h3v10zM10.5 20V4h3v16zM17 20v-7h3v7z"/></svg><span>Métricas</span></a>
     <a href="#ajustes" data-view="ajustes"><svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 4.6.1-1.1-.1-1.1 2-1.6-2-3.4-2.4.9a8 8 0 0 0-1.9-1.1L15.7 3h-3.9l-.4 2.6c-.7.3-1.3.6-1.9 1.1L7.1 5.8l-2 3.4 2 1.6-.1 1.2.1 1.1-2 1.6 2 3.4 2.4-.9c.6.5 1.2.8 1.9 1.1l.4 2.7h3.9l.4-2.6c.7-.3 1.3-.7 1.9-1.1l2.4.9 2-3.4z"/></svg><span>Ajustes</span></a>

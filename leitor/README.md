@@ -25,6 +25,14 @@ Os recursos de IA, Notion e ditado dependem do app aberto pelo Claude. O resto f
 
 Aceita **PDF, EPUB, MOBI/AZW/AZW3/PRC (Kindle sem DRM), DOCX, ODT, FB2, RTF, HTML, Markdown e TXT** (e qualquer arquivo de texto puro). Formatos que não são PDF são convertidos ao importar num livro de texto paginado (com capa, título, autor e capítulos) e funcionam com voz, anotações, IA e nuvem. PDFs com texto selecionável funcionam por completo; PDFs digitalizados (só imagem) abrem no modo Original, mas não podem ser lidos em voz alta.
 
+### Quadrinhos
+Estante própria (menu **Quadrinhos**), separada dos livros, e leitor de imagens:
+- **CBZ** (com leitura do `ComicInfo.xml`: série, número, autores, sinopse e sentido mangá), **CBT**, ZIP de imagens, PDF como HQ e imagens soltas (viram uma HQ só). CBR/CB7 mostram como converter.
+- Uma página, **duas páginas** (capa sozinha) ou **rolagem vertical** (webtoon); ajuste à tela, à largura ou tamanho original.
+- **Sentido mangá** (direita → esquerda) em toques, teclas, arraste e miniaturas.
+- Arraste com animação, toques nas bordas, **zoom por pinça / duplo toque / Ctrl + roda**, miniaturas, tela cheia e controles que se escondem.
+- Progresso, páginas lidas e tempo entram nas métricas; na nuvem do Claude as páginas vão como imagens para abrir em outro aparelho.
+
 ## Rodar localmente
 ```
 cd leitor && python3 -m http.server 8000

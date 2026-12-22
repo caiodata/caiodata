@@ -173,8 +173,15 @@ export const store = {
     if (cloud) {
       serial('book:' + id, () => bookCol().doc(id).delete().catch(() => {}));
       if (b && b.assetId && cloud.assets) cloud.assets.delete(b.assetId).catch(() => {});
+      if (b && b.pageAssets && cloud.assets) for (const pid of b.pageAssets) if (pid) cloud.assets.delete(pid).catch(() => {});
     }
   },
+
+  /* arquivos de quadrinhos: o original fica no aparelho; na nuvem vão as páginas como imagens */
+  putLocalFile(id, blob) { return local.put('files', id, blob); },
+  getLocalFile(id) { return local.get('files', id); },
+  get canUploadAssets() { return !!(cloud && cloud.assets); },
+  async uploadAsset(blob, type) { if (!cloud || !cloud.assets) throw Object.assign(new Error('sem nuvem'), { code: 'no_cloud' }); return (await cloud.assets.upload(blob, { type })).id; },
 
   async putFile(b, blob) {
     await local.put('files', b.id, blob);
