@@ -263,6 +263,10 @@
           <button class="btn glass" id="exportStats"><span>Copiar métricas (JSON)</span></button>
         </div>
         <div class="card">
+          <h3>Durante a leitura</h3>
+          <label class="engine" style="grid-template-columns:auto 1fr" for="awakeChk2"><input type="checkbox" id="awakeChk2"><b>Manter a tela ligada enquanto leio</b><small>O celular não apaga a tela sozinho enquanto um livro ou quadrinho está aberto. Se você ficar 10 minutos sem tocar na tela, ela volta a apagar normalmente, para poupar bateria. <span id="awakeState2"></span></small></label>
+        </div>
+        <div class="card">
           <h3>Ouvir com a tela desligada</h3>
           <ul class="tips">
             <li><b>Voz neural (no aparelho)</b> gera o áudio localmente e toca como um audiolivro: continua com a tela bloqueada e aparece nos controles de mídia do celular.</li>
@@ -338,9 +342,13 @@
           <div class="theme-pick compact" id="themePick2"></div>
         </div>
         <div class="tp-row">
-          <span>Brilho</span>
-          <input type="range" id="dimRange" min="0.4" max="1" step="0.02" aria-label="Brilho: para a direita fica mais claro">
+          <span>Brilho <output id="brightOut" class="tp-val">100%</output></span>
+          <input type="range" id="dimRange" min="0.4" max="1.6" step="0.02" aria-label="Brilho: para a direita fica mais claro">
         </div>
+        <label class="tp-row tp-check" for="awakeChk">
+          <span>Tela sempre ligada<small id="awakeState" class="muted"></small></span>
+          <input type="checkbox" id="awakeChk" class="switch">
+        </label>
       </div>
 
       <div class="r-scroll" id="rScroll">

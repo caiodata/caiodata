@@ -4,6 +4,7 @@
 import { store } from './store.js';
 import { $, $$, esc, uid, toast, modal, attachPinch } from './ui.js';
 import { openPdf, renderPage } from './pdftext.js';
+import { wake } from './wake.js';
 
 const IMG = /\.(jpe?g|png|gif|webp|avif|bmp)$/i;
 const MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp' };
@@ -663,7 +664,10 @@ export const viewer = {
 
   /* ---- preferências de leitura ---- */
   setView(patch) { store.saveSettings({ comicView: { ...this.view, ...patch } }); this.applyView(); this.resetZoom(); $('#hqTrack').innerHTML = ''; this.render(); this.drawMenu(); },
+  bright() { const b = +(store.settings.comicBright ?? 1); return Math.max(0.4, Math.min(1.6, b || 1)); },
+  applyBright() { const b = this.bright(); $('#hqTrack').style.filter = Math.abs(b - 1) > 0.001 ? `brightness(${b})` : ''; },
   applyView() {
+    this.applyBright();
     const v = this.view, st = $('#hqStage');
     st.dataset.layout = v.layout; st.dataset.fit = v.fit;
     $('#hqDirBadge').hidden = !this.rtl;
@@ -675,18 +679,30 @@ export const viewer = {
       <div class="hq-mrow"><span>Sentido</span><div class="seg glass small">${opt('rtl', 'false', 'Ocidental →')}${opt('rtl', 'true', '← Mangá')}</div></div>
       <div class="hq-mrow"><span>Páginas</span><div class="seg glass small">${opt('layout', 'single', 'Uma')}${opt('layout', 'double', 'Duas')}${opt('layout', 'vertical', 'Rolagem')}</div></div>
       <div class="hq-mrow"><span>Ajuste</span><div class="seg glass small">${opt('fit', 'contain', 'Tela')}${opt('fit', 'width', 'Largura')}${opt('fit', 'original', 'Original')}</div></div>
+      <div class="hq-mrow"><span>Brilho <output id="hqBrightOut">${Math.round(this.bright() * 100)}%</output></span><input type="range" id="hqBright" min="0.4" max="1.6" step="0.02" value="${this.bright()}" aria-label="Brilho das páginas"></div>
+      <label class="hq-mrow" for="hqAwake"><span>Tela sempre ligada <small id="hqAwakeState" class="muted">${store.settings.keepAwake !== false && (wake.mode === 'native' || wake.mode === 'video') ? 'Ativa' : wake.mode === 'blocked' ? 'Toque na tela para ativar' : ''}</small></span><input type="checkbox" id="hqAwake" class="switch" ${store.settings.keepAwake !== false ? 'checked' : ''}></label>
       <p class="hint">Toque nas bordas para virar a página, no centro para mostrar ou esconder os controles. Duplo toque ou pinça para zoom.</p>`;
   },
 };
 
 /* ======================= gestos e teclado do leitor ======================= */
-export function bindViewer({ onBack }) {
+export function bindViewer({ onBack, onAwakeChange }) {
   const stage = $('#hqStage');
   const pts = new Map();
   let g = null, lastTap = 0, tapT = 0, lastTapXY = null, wheelAcc = 0, wheelT = 0;
 
   $('#hqBack').onclick = () => onBack();
   $('#hqMenuBtn').onclick = (e) => { e.stopPropagation(); const m = $('#hqMenu'); viewer.drawMenu(); m.hidden = !m.hidden; };
+  $('#hqMenu').addEventListener('input', (e) => {
+    if (e.target.id !== 'hqBright') return;
+    store.saveSettings({ comicBright: Math.round(+e.target.value * 100) / 100 });
+    viewer.applyBright(); $('#hqBrightOut').textContent = Math.round(viewer.bright() * 100) + '%';
+  });
+  $('#hqMenu').addEventListener('change', (e) => {
+    if (e.target.id !== 'hqAwake') return;
+    store.saveSettings({ keepAwake: e.target.checked });
+    onAwakeChange && onAwakeChange();
+  });
   $('#hqMenu').onclick = (e) => {
     const b = e.target.closest('[data-hqv]'); if (!b) return;
     const [k, val] = b.dataset.hqv.split(':');

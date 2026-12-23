@@ -12,6 +12,7 @@ import { study } from './study.js';
 import * as habits from './habits.js';
 import { ambient, SCENES, GENRE_SCENE } from './ambient.js';
 import { focus } from './focus.js';
+import { wake } from './wake.js';
 import { initVoice, voiceAvailable, listenOnce, parse as parseVoice } from './voicecmd.js';
 const NO_TEXT = 'Sem texto selecionável — não é possível ler nem ouvir esta página';
 const pageLabel = (n, total, noText) => `<span class="pg-n">Página ${n}${total ? ' de ' + total : ''}</span>${noText ? '<span class="nt-badge" title="' + NO_TEXT + '"><span>Sem texto</span><span class="nt-x"> · não é possível ler esta página</span></span>' : ''}`;
@@ -34,6 +35,8 @@ const FONTS = [
 ];
 const DEF = { theme: null, fs: 20, font: 'Literata', lh: 1.7, mw: 36, align: 'left', dim: 0, engine: null, voices: {}, rate: 1, sort: 'recent', zoom: 1 };
 const S = () => ({ ...DEF, ...store.settings });
+/** Brilho do conteúdo: 0,4 a 1,6 (1 = normal). Converte o ajuste antigo "dim". */
+function brightness() { const s = store.settings; const b = s.bright != null ? +s.bright : 1 - (+s.dim || 0); return Math.max(0.4, Math.min(1.6, b || 1)); }
 
 /* ---------------- tema e tipografia ---------------- */
 function applyLook() {
@@ -48,10 +51,15 @@ function applyLook() {
   root.style.setProperty('--mw', s.mw + 'em');
   root.style.setProperty('--align', s.align);
   root.style.setProperty('--read-font', (FONTS.find((f) => f.key === s.font) || FONTS[0]).css);
-  $('#dimLayer').style.opacity = s.dim;
+  // brilho: abaixo de 100% escurece por cima; acima de 100% clareia o conteúdo (texto, fundo e imagens)
+  const br = brightness();
+  $('#dimLayer').style.opacity = br < 1 ? String(Math.round((1 - br) * 100) / 100) : '0';
+  $('#rScroll').style.filter = br > 1.001 ? `brightness(${br})` : '';
+  $('#brightOut').textContent = Math.round(br * 100) + '%';
+  $('#awakeChk').checked = $('#awakeChk2').checked = s.keepAwake !== false;
   $('#fsOut').textContent = reader.mode === 'pdf' ? Math.round(s.zoom * 100) + '%' : s.fs;
   try { zoom.label(); } catch (e) { /* ainda iniciando */ }
-  $('#lhRange').value = s.lh; $('#mwRange').value = s.mw; $('#dimRange').value = 1 - s.dim;
+  $('#lhRange').value = s.lh; $('#mwRange').value = s.mw; $('#dimRange').value = br;
   const fl = s.flow || 'swipe';
   $$('#flowSeg [data-flow]').forEach((b) => b.classList.toggle('active', b.dataset.flow === fl));
   $('#flowHint').textContent = { arrows: 'Use as setas, os botões ou o teclado.', swipe: 'Arraste a página para os lados (dedo ou mouse), como num Kindle.', scroll: 'Role para baixo: as páginas vêm uma depois da outra.' }[fl];
@@ -89,6 +97,7 @@ function route() {
   if (view !== 'leitor') { closeSheet(); notes.closePopover?.(); if (focus.on) focus.exit(); }
   if (isBook) reader.open(h.slice(6));
   if (isComic) viewer.open(h.slice(3));
+  syncWake();
   if (!isBook && !isComic) { document.body.style.overflow = ''; window.scrollTo(0, 0); }
 }
 window.addEventListener('hashchange', route);
@@ -277,7 +286,7 @@ $('#hqInput').addEventListener('change', async (e) => {
   if (n) toast(n === 1 ? 'Quadrinho adicionado' : `${n} quadrinhos adicionados`);
 });
 bindShelf({ afterChange: () => {} });
-bindViewer({ onBack: () => { location.hash = '#quadrinhos'; } });
+bindViewer({ onBack: () => { location.hash = '#quadrinhos'; }, onAwakeChange: () => { applyLook(); syncWake(); } });
 {
   let depth = 0;
   window.addEventListener('dragenter', (e) => { if (curView !== 'quadrinhos' || !e.dataTransfer?.types?.includes('Files')) return; depth++; $('#hqDrop').hidden = false; });
@@ -628,7 +637,18 @@ $('#fsDown').onclick = () => stepSize(-1);
 $('#lhRange').oninput = (e) => { store.saveSettings({ lh: +e.target.value }); applyLook(); };
 $('#mwRange').oninput = (e) => { store.saveSettings({ mw: +e.target.value }); applyLook(); };
 // brilho: para a direita = mais claro (menos sombra por cima da página)
-$('#dimRange').oninput = (e) => { store.saveSettings({ dim: Math.round((1 - +e.target.value) * 100) / 100 }); applyLook(); };
+$('#dimRange').oninput = (e) => { store.saveSettings({ bright: Math.round(+e.target.value * 100) / 100 }); applyLook(); };
+/* tela sempre ligada */
+function syncWake() { wake.set(S().keepAwake !== false && (curView === 'leitor' || curView === 'hq')); }
+for (const id of ['#awakeChk', '#awakeChk2']) $(id).addEventListener('change', (e) => { store.saveSettings({ keepAwake: e.target.checked }); applyLook(); syncWake(); });
+const WAKE_TXT = { native: 'Ativa', video: 'Ativa', blocked: 'Toque na tela para ativar', off: '' };
+wake.onChange((m) => {
+  const on = S().keepAwake !== false && (curView === 'leitor' || curView === 'hq');
+  const t = !on ? '' : (WAKE_TXT[m] ?? '');
+  $('#awakeState').textContent = t;
+  $('#awakeState2').textContent = t ? 'Agora: ' + t.toLowerCase() + '.' : '';
+  const hs = document.getElementById('hqAwakeState'); if (hs) hs.textContent = t;
+});
 $('#flowSeg').onclick = (e) => { const b = e.target.closest('[data-flow]'); if (b) reader.setFlow(b.dataset.flow); };
 $('#alLeft').onclick = () => { store.saveSettings({ align: 'left' }); applyLook(); };
 $('#alJust').onclick = () => { store.saveSettings({ align: 'justify' }); applyLook(); };
