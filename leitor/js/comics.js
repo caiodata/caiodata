@@ -526,7 +526,17 @@ export const viewer = {
         for (const e of ents) {
           const box = e.target, i = +box.dataset.i;
           if (e.isIntersecting && !box.firstChild) {
-            this.url(i).then((u) => { if (u && box.isConnected && !box.firstChild) { box.innerHTML = `<img data-i="${i}" src="${u}" alt="Página ${i + 1}" draggable="false">`; box.style.minHeight = ''; } });
+            this.url(i).then((u) => {
+              if (!u || !box.isConnected || box.firstChild) return;
+              const img = new Image(); img.dataset.i = i; img.alt = `Página ${i + 1}`; img.draggable = false;
+              img.onload = () => {
+                if (!box.isConnected || box.firstChild) return;
+                const st = $('#hqStage'), above = box.getBoundingClientRect().bottom <= st.getBoundingClientRect().top + 1, h0 = box.offsetHeight;
+                box.appendChild(img); box.style.minHeight = '';
+                if (above) { this.autoScroll = true; st.scrollTop += box.offsetHeight - h0; clearTimeout(this.azT); this.azT = setTimeout(() => (this.autoScroll = false), 80); }
+              };
+              img.src = u;
+            });
           } else if (!e.isIntersecting && box.firstChild && Math.abs(i - this.i) > 6) {
             box.style.minHeight = box.offsetHeight + 'px'; box.innerHTML = '';
             const u = this.urls.get(i); if (u) { URL.revokeObjectURL(u); this.urls.delete(i); }
@@ -579,7 +589,8 @@ export const viewer = {
   },
   /** dir lógico: +1 = próxima página, -1 = anterior. */
   turn(dir) {
-    if (!this.arch || this.turning) return;
+    if (!this.arch) return;
+    if (this.turning) { this.queued = dir; return; } // apertou durante a animação: vira logo em seguida
     if (this.view.layout === 'vertical') { const st = $('#hqStage'); st.scrollBy({ top: dir * st.clientHeight * 0.85, behavior: reduced() ? 'auto' : 'smooth' }); return; }
     const n = this.step(dir);
     if (n < 0 || n >= this.n) { toast(dir > 0 ? 'Última página.' : 'Primeira página.', 1500); return; }
@@ -599,6 +610,8 @@ export const viewer = {
     await go(0, 230, 1);
     sp.style.transition = ''; sp.style.transform = ''; sp.style.opacity = '';
     this.turning = false;
+    const q = this.queued; this.queued = 0;
+    if (q) this.turn(q);
   },
 
   /* ---- zoom ----
@@ -616,6 +629,8 @@ export const viewer = {
     this.zoomLabel();
   },
   setLz(v) {
+    const r = v / (this.lz || 1);
+    if (Math.abs(r - 1) > 0.0001) for (const box of $$('#hqTrack .hq-vp')) if (!box.firstChild && box.style.minHeight) box.style.minHeight = (parseFloat(box.style.minHeight) * r) + 'px';
     this.lz = v;
     const st = $('#hqStage');
     st.style.setProperty('--hqz', String(v));
@@ -636,11 +651,21 @@ export const viewer = {
       const nv = Math.max(min, Math.min(max, s)), r = nv / this.lz;
       if (Math.abs(r - 1) < 0.001) return;
       const sl = stage.scrollLeft, sTop = stage.scrollTop;
+      const hit = document.elementFromPoint(cx, cy);
+      const anchor = hit && hit.closest && hit.closest('#hqTrack .hq-vp, #hqTrack .hq-spread img');
+      const a0 = anchor && anchor.getBoundingClientRect();
+      const fx = a0 && a0.width ? (cx - a0.left) / a0.width : 0, fy = a0 && a0.height ? (cy - a0.top) / a0.height : 0;
       this.autoScroll = true;
       this.setLz(nv);
-      // mantém o ponto sob o dedo/cursor parado
-      stage.scrollLeft = (sl + px) * r - px;
-      stage.scrollTop = (sTop + py) * r - py;
+      if (anchor && anchor.isConnected && a0.width && a0.height) {
+        // o mesmo ponto da mesma página continua sob o dedo/cursor
+        const a1 = anchor.getBoundingClientRect();
+        stage.scrollLeft += a1.left + fx * a1.width - cx;
+        stage.scrollTop += a1.top + fy * a1.height - cy;
+      } else {
+        stage.scrollLeft = (sl + px) * r - px;
+        stage.scrollTop = (sTop + py) * r - py;
+      }
       clearTimeout(this.azT); this.azT = setTimeout(() => { this.autoScroll = false; this.trackVertical(); }, 120);
       return;
     }
@@ -690,6 +715,8 @@ export function bindViewer({ onBack, onAwakeChange }) {
   const stage = $('#hqStage');
   const pts = new Map();
   let g = null, lastTap = 0, tapT = 0, lastTapXY = null, wheelAcc = 0, wheelT = 0;
+  let multi = false; // houve dois dedos neste gesto: bloqueia arraste de página e toques até soltar todos
+  const TAP_WAIT = 320, DOUBLE_TAP = 300; // o toque simples espera passar a janela do duplo toque
 
   $('#hqBack').onclick = () => onBack();
   $('#hqMenuBtn').onclick = (e) => { e.stopPropagation(); const m = $('#hqMenu'); viewer.drawMenu(); m.hidden = !m.hidden; };
@@ -722,6 +749,7 @@ export function bindViewer({ onBack, onAwakeChange }) {
 
   const tapAction = (x) => {
     const r = stage.getBoundingClientRect(), f = (x - r.left) / r.width;
+    if (Math.abs(viewer.scale() - 1) > 0.01) { if (f >= 0.3 && f <= 0.7) viewer.setUi(!viewer.ui); return; }
     if (f < 0.3) viewer.turn(viewer.rtl ? 1 : -1);
     else if (f > 0.7) viewer.turn(viewer.rtl ? -1 : 1);
     else viewer.setUi(!viewer.ui);
@@ -731,13 +759,14 @@ export function bindViewer({ onBack, onAwakeChange }) {
     if (!viewer.arch || e.target.closest('button,a,input')) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pts.size === 2) {
+    if (pts.size >= 2) {
+      multi = true; clearTimeout(tapT); lastTap = 0;
       if (g && g.type === 'swipe') { const t = $('#hqTrack'); t.style.transition = ''; t.style.transform = ''; t.style.opacity = ''; }
       const [a, b] = [...pts.values()];
       g = { type: 'pinch', d0: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), s0: viewer.scale() };
       return;
     }
-    g = { type: 'pending', x: e.clientX, y: e.clientY, t: Date.now(), zx: viewer.z.x, zy: viewer.z.y, moved: false };
+    g = { type: multi ? 'after' : 'pending', x: e.clientX, y: e.clientY, t: Date.now(), zx: viewer.z.x, zy: viewer.z.y, moved: false };
   });
   stage.addEventListener('pointermove', (e) => {
     if (!pts.has(e.pointerId) || !g) return;
@@ -752,9 +781,14 @@ export function bindViewer({ onBack, onAwakeChange }) {
     }
     const dx = e.clientX - g.x, dy = e.clientY - g.y;
     if (Math.abs(dx) > 8 || Math.abs(dy) > 8) g.moved = true;
+    if (g.type === 'after' && g.moved) {
+      // o dedo que sobrou da pinça: só move a página ampliada (nunca troca de página)
+      if (viewer.z.s > 1) { g.type = 'pan'; g.x = e.clientX; g.y = e.clientY; g.zx = viewer.z.x; g.zy = viewer.z.y; try { stage.setPointerCapture(e.pointerId); } catch (x) {} return; }
+      g.type = 'native'; return;
+    }
     if (g.type === 'pending' && g.moved) {
       if (viewer.z.s > 1) { g.type = 'pan'; try { stage.setPointerCapture(e.pointerId); } catch (x) {} }
-      else if (viewer.view.layout !== 'vertical' && viewer.lz <= 1.001 && Math.abs(dx) > Math.abs(dy) * 1.2 && Math.abs(dx) > 12 && !(viewer.view.fit !== 'contain' && stage.scrollWidth > stage.clientWidth + 4)) {
+      else if (viewer.view.layout !== 'vertical' && viewer.lz <= 1.001 && !multi && Math.abs(dx) > Math.abs(dy) * 1.2 && Math.abs(dx) > 12 && !(viewer.view.fit !== 'contain' && stage.scrollWidth > stage.clientWidth + 4)) {
         g.type = 'swipe'; try { stage.setPointerCapture(e.pointerId); } catch (x) {}
         $('#hqTrack').style.transition = 'none';
       } else { g.type = 'native'; }
@@ -773,9 +807,12 @@ export function bindViewer({ onBack, onAwakeChange }) {
   const end = (e) => {
     if (!pts.has(e.pointerId)) return;
     pts.delete(e.pointerId);
+    const wasMulti = multi;
+    if (pts.size === 0) multi = false;
     if (!g) return;
-    if (g.type === 'pinch') { if (pts.size === 0) g = null; else { const [a] = [...pts.values()]; g = { type: 'pending', x: a.x, y: a.y, t: Date.now(), zx: viewer.z.x, zy: viewer.z.y, moved: true }; } return; }
+    if (g.type === 'pinch') { if (pts.size === 0) g = null; else { const [a] = [...pts.values()]; g = { type: 'after', x: a.x, y: a.y, t: Date.now(), zx: viewer.z.x, zy: viewer.z.y, moved: false }; } return; }
     const gg = g; g = null;
+    if (gg.type === 'after' || wasMulti) return; // fim de um gesto de pinça: não é toque nem troca de página
     if (gg.type === 'swipe') {
       const w = stage.clientWidth, v = (gg.dx || 0) / Math.max(1, Date.now() - gg.t);
       const logical = viewer.rtl ? (gg.dx > 0 ? 1 : -1) : (gg.dx < 0 ? 1 : -1);
@@ -787,7 +824,7 @@ export function bindViewer({ onBack, onAwakeChange }) {
     if (gg.type !== 'pending' || gg.moved || e.type === 'pointercancel') return;
     // toque: duplo toque = zoom; toque simples (com espera curta) = navegar / mostrar controles
     const now = Date.now();
-    if (now - lastTap < 300 && lastTapXY && Math.hypot(e.clientX - lastTapXY.x, e.clientY - lastTapXY.y) < 40) {
+    if (now - lastTap < DOUBLE_TAP && lastTapXY && Math.hypot(e.clientX - lastTapXY.x, e.clientY - lastTapXY.y) < 40) {
       clearTimeout(tapT); lastTap = 0;
       if (viewer.scale() > 1.01) viewer.zoomAt(e.clientX, e.clientY, 1); else viewer.zoomAt(e.clientX, e.clientY, viewer.layoutZoom() ? 2 : 2.5);
       return;
@@ -795,12 +832,12 @@ export function bindViewer({ onBack, onAwakeChange }) {
     lastTap = now; lastTapXY = { x: e.clientX, y: e.clientY };
     const x = e.clientX;
     clearTimeout(tapT);
-    tapT = setTimeout(() => { if (viewer.z.s > 1) return; tapAction(x); }, 260);
+    tapT = setTimeout(() => { if (multi) return; tapAction(x); }, TAP_WAIT);
   };
   let pinch0 = 1;
   attachPinch(stage, {
     enabled: () => !!viewer.arch,
-    start: () => { pinch0 = viewer.scale(); clearTimeout(tapT); },
+    start: () => { pinch0 = viewer.scale(); clearTimeout(tapT); lastTap = 0; multi = true; },
     move: (sc, x, y) => viewer.zoomAt(x, y, pinch0 * sc),
     end: () => {},
   });
