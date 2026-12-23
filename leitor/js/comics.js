@@ -2,7 +2,7 @@
    Leitura página a página com arraste animado, página dupla, rolagem vertical (webtoon), sentido mangá,
    zoom por pinça / duplo toque, miniaturas e progresso sincronizado. */
 import { store } from './store.js';
-import { $, $$, esc, uid, toast, modal } from './ui.js';
+import { $, $$, esc, uid, toast, modal, attachPinch } from './ui.js';
 import { openPdf, renderPage } from './pdftext.js';
 
 const IMG = /\.(jpe?g|png|gif|webp|avif|bmp)$/i;
@@ -426,6 +426,7 @@ export const viewer = {
     this.i = Math.max(0, Math.min(this.n - 1, (rec.progress?.page || 1) - 1));
     this.buildThumbs();
     this.applyView();
+    this.resetZoom();
     this.setUi(true);
     this.render();
   },
@@ -510,7 +511,8 @@ export const viewer = {
     if (!this.arch) return;
     track.innerHTML = `<div class="hq-spread ${order.length > 1 ? 'two' : ''}" id="hqSpread">${order.map((p, k) => urls[k] ? `<img data-i="${p}" src="${urls[k]}" alt="Página ${p + 1}" draggable="false">` : `<div class="hq-msg">Não foi possível carregar a página ${p + 1}.</div>`).join('')}</div>`;
     $('#hqStage').scrollTop = 0; $('#hqStage').scrollLeft = 0;
-    this.resetZoom();
+    if (this.view.fit === 'original') for (const img of track.querySelectorAll('img')) this.sizeOriginal(img);
+    this.resetTransform();
     this.onPage();
     this.prefetch();
   },
@@ -533,8 +535,8 @@ export const viewer = {
       for (const b of track.querySelectorAll('.hq-vp')) this.io.observe(b);
     }
     const target = track.querySelector(`.hq-vp[data-i="${this.i}"]`);
-    if (target) { this.autoScroll = true; stage.scrollTop = target.offsetTop; setTimeout(() => (this.autoScroll = false), 150); }
-    this.resetZoom();
+    if (target) { this.autoScroll = true; stage.scrollTop += target.getBoundingClientRect().top - stage.getBoundingClientRect().top; setTimeout(() => (this.autoScroll = false), 150); }
+    this.resetTransform();
     this.onPage();
   },
   trackVertical() {
@@ -598,26 +600,61 @@ export const viewer = {
     this.turning = false;
   },
 
-  /* ---- zoom ---- */
-  resetZoom() { this.z = { s: 1, x: 0, y: 0 }; this.applyZoom(); },
+  /* ---- zoom ----
+     Página ajustada à tela: zoom por transformação (com arraste para mover).
+     Largura, tamanho original e rolagem vertical: zoom de verdade no tamanho das imagens (a rolagem continua natural). */
+  lz: 1,
+  layoutZoom() { return this.view.layout === 'vertical' || this.view.fit !== 'contain'; },
+  scale() { return this.layoutZoom() ? this.lz : this.z.s; },
+  resetTransform() { this.z = { s: 1, x: 0, y: 0 }; this.applyZoom(); },
+  resetZoom() { this.z = { s: 1, x: 0, y: 0 }; this.applyZoom(); this.setLz(1); },
   applyZoom() {
     const el = $('#hqSpread');
-    if (!el) return;
-    const { s, x, y } = this.z;
-    el.style.transform = s === 1 ? '' : `translate(${x}px, ${y}px) scale(${s})`;
-    $('#hqStage').classList.toggle('zoomed', s > 1);
+    if (el) { const { s, x, y } = this.z; el.style.transform = s === 1 ? '' : `translate(${x}px, ${y}px) scale(${s})`; }
+    $('#hqStage').classList.toggle('zoomed', this.z.s > 1);
+    this.zoomLabel();
   },
+  setLz(v) {
+    this.lz = v;
+    const st = $('#hqStage');
+    st.style.setProperty('--hqz', String(v));
+    st.dataset.z = v > 1.001 ? '1' : '';
+    if (this.view.fit === 'original' && this.view.layout !== 'vertical') for (const img of $$('#hqTrack img')) this.sizeOriginal(img);
+    this.zoomLabel();
+  },
+  sizeOriginal(img) {
+    const go = () => { if (img.naturalWidth) img.style.width = Math.round(img.naturalWidth * this.lz) + 'px'; };
+    if (img.complete) go(); else img.addEventListener('load', go, { once: true });
+  },
+  zoomLabel() { const el = $('#hqZVal'); if (el) el.textContent = Math.round(this.scale() * 100) + '%'; },
   zoomAt(cx, cy, s) {
-    // zoom só no modo página ajustada à tela (nos outros, a própria rolagem já mostra os detalhes)
-    if ((this.view.layout === 'vertical' || this.view.fit !== 'contain') && s > 1) return;
-    const st = $('#hqStage').getBoundingClientRect();
-    const px = cx - st.left, py = cy - st.top, z = this.z;
+    const stage = $('#hqStage'), st = stage.getBoundingClientRect();
+    const px = cx - st.left, py = cy - st.top;
+    if (this.layoutZoom()) {
+      const max = 4, min = this.view.fit === 'original' && this.view.layout !== 'vertical' ? 0.25 : 1;
+      const nv = Math.max(min, Math.min(max, s)), r = nv / this.lz;
+      if (Math.abs(r - 1) < 0.001) return;
+      const sl = stage.scrollLeft, sTop = stage.scrollTop;
+      this.autoScroll = true;
+      this.setLz(nv);
+      // mantém o ponto sob o dedo/cursor parado
+      stage.scrollLeft = (sl + px) * r - px;
+      stage.scrollTop = (sTop + py) * r - py;
+      clearTimeout(this.azT); this.azT = setTimeout(() => { this.autoScroll = false; this.trackVertical(); }, 120);
+      return;
+    }
+    const z = this.z;
     s = Math.max(1, Math.min(5, s));
-    // mantém o ponto sob o dedo/cursor parado
     z.x = px - (px - z.x) * (s / z.s); z.y = py - (py - z.y) * (s / z.s); z.s = s;
     if (s === 1) { z.x = 0; z.y = 0; }
     this.clamp(); this.applyZoom();
   },
+  /** Volta a 100% mantendo o centro da tela no lugar (na rolagem vertical não pula páginas). */
+  zoomTo1() {
+    if (this.layoutZoom()) { const r = $('#hqStage').getBoundingClientRect(); this.zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1); }
+    else this.resetTransform();
+  },
+  zoomCenter(f) { const r = $('#hqStage').getBoundingClientRect(); this.zoomAt(r.left + r.width / 2, r.top + r.height / 2, this.scale() * f); },
   clamp() {
     const st = $('#hqStage'), z = this.z, W = st.clientWidth, H = st.clientHeight;
     const minX = W - W * z.s, minY = H - H * z.s;
@@ -625,7 +662,7 @@ export const viewer = {
   },
 
   /* ---- preferências de leitura ---- */
-  setView(patch) { store.saveSettings({ comicView: { ...this.view, ...patch } }); this.applyView(); $('#hqTrack').innerHTML = ''; this.render(); this.drawMenu(); },
+  setView(patch) { store.saveSettings({ comicView: { ...this.view, ...patch } }); this.applyView(); this.resetZoom(); $('#hqTrack').innerHTML = ''; this.render(); this.drawMenu(); },
   applyView() {
     const v = this.view, st = $('#hqStage');
     st.dataset.layout = v.layout; st.dataset.fit = v.fit;
@@ -679,8 +716,9 @@ export function bindViewer({ onBack }) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size === 2) {
+      if (g && g.type === 'swipe') { const t = $('#hqTrack'); t.style.transition = ''; t.style.transform = ''; t.style.opacity = ''; }
       const [a, b] = [...pts.values()];
-      g = { type: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y), s0: viewer.z.s, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+      g = { type: 'pinch', d0: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), s0: viewer.scale() };
       return;
     }
     g = { type: 'pending', x: e.clientX, y: e.clientY, t: Date.now(), zx: viewer.z.x, zy: viewer.z.y, moved: false };
@@ -689,6 +727,7 @@ export function bindViewer({ onBack }) {
     if (!pts.has(e.pointerId) || !g) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (g.type === 'pinch' && pts.size === 2) {
+      if (window.TouchEvent && e.pointerType === 'touch') return; // tratado pelos eventos de toque
       const [a, b] = [...pts.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
       // escala relativa ao início da pinça; o ponto entre os dedos fica parado
@@ -699,7 +738,7 @@ export function bindViewer({ onBack }) {
     if (Math.abs(dx) > 8 || Math.abs(dy) > 8) g.moved = true;
     if (g.type === 'pending' && g.moved) {
       if (viewer.z.s > 1) { g.type = 'pan'; try { stage.setPointerCapture(e.pointerId); } catch (x) {} }
-      else if (viewer.view.layout !== 'vertical' && Math.abs(dx) > Math.abs(dy) * 1.2 && Math.abs(dx) > 12 && !(viewer.view.fit !== 'contain' && stage.scrollWidth > stage.clientWidth + 4)) {
+      else if (viewer.view.layout !== 'vertical' && viewer.lz <= 1.001 && Math.abs(dx) > Math.abs(dy) * 1.2 && Math.abs(dx) > 12 && !(viewer.view.fit !== 'contain' && stage.scrollWidth > stage.clientWidth + 4)) {
         g.type = 'swipe'; try { stage.setPointerCapture(e.pointerId); } catch (x) {}
         $('#hqTrack').style.transition = 'none';
       } else { g.type = 'native'; }
@@ -734,7 +773,7 @@ export function bindViewer({ onBack }) {
     const now = Date.now();
     if (now - lastTap < 300 && lastTapXY && Math.hypot(e.clientX - lastTapXY.x, e.clientY - lastTapXY.y) < 40) {
       clearTimeout(tapT); lastTap = 0;
-      if (viewer.z.s > 1) viewer.resetZoom(); else viewer.zoomAt(e.clientX, e.clientY, 2.5);
+      if (viewer.scale() > 1.01) viewer.zoomAt(e.clientX, e.clientY, 1); else viewer.zoomAt(e.clientX, e.clientY, viewer.layoutZoom() ? 2 : 2.5);
       return;
     }
     lastTap = now; lastTapXY = { x: e.clientX, y: e.clientY };
@@ -742,13 +781,23 @@ export function bindViewer({ onBack }) {
     clearTimeout(tapT);
     tapT = setTimeout(() => { if (viewer.z.s > 1) return; tapAction(x); }, 260);
   };
+  let pinch0 = 1;
+  attachPinch(stage, {
+    enabled: () => !!viewer.arch,
+    start: () => { pinch0 = viewer.scale(); clearTimeout(tapT); },
+    move: (sc, x, y) => viewer.zoomAt(x, y, pinch0 * sc),
+    end: () => {},
+  });
+  $('#hqZIn').onclick = () => viewer.zoomCenter(1.25);
+  $('#hqZOut').onclick = () => viewer.zoomCenter(1 / 1.25);
+  $('#hqZVal').onclick = () => viewer.zoomTo1();
   stage.addEventListener('pointerup', end);
   stage.addEventListener('pointercancel', end);
   stage.addEventListener('scroll', () => viewer.trackVertical(), { passive: true });
   stage.addEventListener('wheel', (e) => {
     if (!viewer.arch) return;
-    if (e.ctrlKey) { e.preventDefault(); viewer.zoomAt(e.clientX, e.clientY, viewer.z.s * (e.deltaY < 0 ? 1.12 : 0.89)); return; }
-    if (viewer.view.layout === 'vertical' || viewer.z.s > 1) return;
+    if (e.ctrlKey) { e.preventDefault(); viewer.zoomAt(e.clientX, e.clientY, viewer.scale() * Math.exp(-e.deltaY * 0.01)); return; }
+    if (viewer.view.layout === 'vertical' || viewer.z.s > 1 || viewer.lz > 1.001) return;
     const scrollable = stage.scrollHeight > stage.clientHeight + 4 || stage.scrollWidth > stage.clientWidth + 4;
     const horiz = Math.abs(e.deltaX) > Math.abs(e.deltaY);
     if (scrollable && !horiz) {
@@ -772,10 +821,10 @@ export function bindViewer({ onBack }) {
     else if (k === 'PageUp') { e.preventDefault(); viewer.turn(-1); }
     else if (k === 'Home') { e.preventDefault(); viewer.go(0); }
     else if (k === 'End') { e.preventDefault(); viewer.go(viewer.n - 1); }
-    else if (k === '+' || k === '=') { const r = stage.getBoundingClientRect(); viewer.zoomAt(r.left + r.width / 2, r.top + r.height / 2, viewer.z.s * 1.25); }
-    else if (k === '-') { const r = stage.getBoundingClientRect(); viewer.zoomAt(r.left + r.width / 2, r.top + r.height / 2, viewer.z.s / 1.25); }
+    else if (k === '+' || k === '=') { e.preventDefault(); viewer.zoomCenter(1.25); }
+    else if (k === '-' || k === '_') { e.preventDefault(); viewer.zoomCenter(1 / 1.25); }
     else if (k === 'f' || k === 'F') $('#hqFull').click();
-    else if (k === 'Escape') { if (!$('#hqMenu').hidden) { e.preventDefault(); $('#hqMenu').hidden = true; } else if (viewer.z.s > 1) { e.preventDefault(); viewer.resetZoom(); } }
+    else if (k === 'Escape') { if (!$('#hqMenu').hidden) { e.preventDefault(); $('#hqMenu').hidden = true; } else if (viewer.scale() !== 1) { e.preventDefault(); viewer.zoomTo1(); } }
   });
   let rz;
   window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (viewer.active && !$('#view-hq').hidden) { viewer.resetZoom(); if (viewer.view.layout === 'vertical') viewer.renderVertical(); } }, 200); });

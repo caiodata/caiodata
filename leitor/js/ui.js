@@ -96,3 +96,30 @@ export function loadScript(src) {
   if (!loaded[src]) loaded[src] = new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => { delete loaded[src]; rej(new Error('Falha ao carregar ' + src)); }; document.head.append(s); });
   return loaded[src];
 }
+
+/* Pinça (dois dedos) e pinça do trackpad no Safari. Chama start(x, y), move(escala, x, y) e end(escala, x, y). */
+export function attachPinch(el, { start, move, end, enabled = () => true }) {
+  let p = null;
+  const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  const mid = (t) => [(t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2];
+  el.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 2 || !enabled()) return;
+    const [x, y] = mid(e.touches);
+    p = { d0: Math.max(10, dist(e.touches)), x, y, s: 1 };
+    start && start(x, y);
+  }, { passive: true });
+  el.addEventListener('touchmove', (e) => {
+    if (!p || p.g || e.touches.length !== 2) return;
+    e.preventDefault(); // a pinça é nossa: não deixa o navegador dar zoom na página inteira
+    const [x, y] = mid(e.touches);
+    p.s = dist(e.touches) / p.d0; p.x = x; p.y = y;
+    move && move(p.s, x, y);
+  }, { passive: false });
+  const fin = (e) => { if (!p || p.g || e.touches.length >= 2) return; const q = p; p = null; end && end(q.s, q.x, q.y); };
+  el.addEventListener('touchend', fin);
+  el.addEventListener('touchcancel', fin);
+  // Safari no Mac (trackpad); no iPhone a pinça já vem pelos eventos de toque acima
+  el.addEventListener('gesturestart', (e) => { e.preventDefault(); if (p || !enabled()) return; p = { g: true, x: e.clientX, y: e.clientY, s: 1 }; start && start(p.x, p.y); });
+  el.addEventListener('gesturechange', (e) => { e.preventDefault(); if (!p || !p.g) return; p.s = e.scale; move && move(p.s, p.x, p.y); });
+  el.addEventListener('gestureend', (e) => { e.preventDefault(); if (!p || !p.g) return; const q = p; p = null; end && end(q.s, q.x, q.y); });
+}

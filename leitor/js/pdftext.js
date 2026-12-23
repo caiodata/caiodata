@@ -42,7 +42,10 @@ export async function renderPage(pdf, n, canvas, cssWidth) {
   const page = await pdf.getPage(n);
   const vp1 = page.getViewport({ scale: 1 });
   const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-  const scale = (cssWidth / vp1.width) * dpr;
+  let scale = (cssWidth / vp1.width) * dpr;
+  // limite de pixels do canvas (o iPhone recusa canvas acima de ~16,7 milhões de pixels): no zoom alto, reduz a resolução
+  const MAX_PX = 14e6, area = vp1.width * vp1.height * scale * scale;
+  if (area > MAX_PX) scale *= Math.sqrt(MAX_PX / area);
   const vp = page.getViewport({ scale });
   canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
   canvas.style.width = cssWidth + 'px';

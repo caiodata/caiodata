@@ -665,3 +665,33 @@ body.dragging,body.dragging *{user-select:none;-webkit-user-select:none;cursor:g
 .hq-stage.zoomed{cursor:grab}
 .in-comic .toast{bottom:calc(150px + var(--safe-b))}
 @media (max-width:900px){.in-comic .tabbar{display:none}}
+
+/* ================= v7: zoom em qualquer arquivo ================= */
+.zoom-pill{position:absolute;z-index:4;right:max(12px,3vw);bottom:calc(150px + var(--safe-b));display:flex;align-items:center;padding:3px;gap:2px;border-radius:999px}
+.zoom-pill button{border:0;background:none;height:38px;min-width:38px;padding:0 8px;border-radius:999px;display:grid;place-items:center;font:600 13px var(--ui-font);font-variant-numeric:tabular-nums;color:var(--ink)}
+.zoom-pill button:hover{background:var(--hl)}
+.zoom-pill svg{width:18px;height:18px}
+#zVal{min-width:54px}
+body.focus .zoom-pill{opacity:.3}
+body.focus .zoom-pill:hover{opacity:1}
+/* páginas de imagem maiores que a tela: rolam nos dois sentidos, centralizadas quando cabem */
+.page-text.img-mode{max-width:none}
+.page-img{justify-content:safe center;overflow:visible}
+.page-img canvas{max-width:none}
+.r-scroll{overflow-x:auto}
+
+/* zoom nos quadrinhos: largura, original e rolagem vertical aumentam as próprias imagens */
+.hq-zoom{bottom:calc(140px + var(--safe-b));transition:opacity .25s}
+.comic-view .zoom-pill button{color:#ececec}
+.comic-view.hq-chrome-off .hq-zoom{opacity:0;pointer-events:none}
+.hq-stage[data-fit=width]:not([data-layout=vertical]){overflow:auto}
+.hq-stage[data-fit=width] .hq-spread{width:max-content;min-width:100%;justify-content:safe center}
+.hq-stage[data-fit=width] .hq-spread img{width:calc(min(100vw,1100px) * var(--hqz,1));max-width:none}
+.hq-stage[data-fit=width] .hq-spread.two img{width:calc(min(50vw,800px) * var(--hqz,1))}
+.hq-stage[data-fit=original] .hq-spread img{max-width:none}
+.hq-stage[data-layout=vertical]{overflow:auto}
+.hq-stage[data-layout=vertical] .hq-vlist{width:max-content;min-width:100%;align-items:safe center}
+.hq-stage[data-layout=vertical] .hq-vp{width:calc(min(100vw,900px) * var(--hqz,1))}
+.hq-stage[data-z="1"]{touch-action:pan-x pan-y}
+.page-img canvas{flex:none}
+.r-scroll[data-wide="1"]{touch-action:pan-x pan-y}

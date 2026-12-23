@@ -353,6 +353,11 @@
         </div>
       </div>
 
+      <div class="zoom-pill glass" id="zoomPill" role="group" aria-label="Zoom">
+        <button id="zOut" aria-label="Diminuir zoom"><svg viewBox="0 0 24 24"><path d="M5 11h14v2H5z"/></svg></button>
+        <button id="zVal" aria-label="Voltar o zoom a 100%">100%</button>
+        <button id="zIn" aria-label="Aumentar zoom"><svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg></button>
+      </div>
       <div class="dim" id="dimLayer" aria-hidden="true"></div>
 
       <footer class="player glass-bar" id="player">
@@ -394,6 +399,11 @@
     <div class="hq-stage" id="hqStage"><div class="hq-track" id="hqTrack"></div></div>
     <button class="hq-side l icon-btn glass" id="hqPrevBtn" aria-label="Página anterior"><svg viewBox="0 0 24 24"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
     <button class="hq-side r icon-btn glass" id="hqNextBtn" aria-label="Próxima página"><svg viewBox="0 0 24 24"><path d="M8.6 5.4 10 4l8 8-8 8-1.4-1.4 6.6-6.6z"/></svg></button>
+    <div class="zoom-pill glass hq-zoom" role="group" aria-label="Zoom">
+      <button id="hqZOut" aria-label="Diminuir zoom"><svg viewBox="0 0 24 24"><path d="M5 11h14v2H5z"/></svg></button>
+      <button id="hqZVal" aria-label="Voltar o zoom a 100%">100%</button>
+      <button id="hqZIn" aria-label="Aumentar zoom"><svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg></button>
+    </div>
     <footer class="hq-bottom glass-bar">
       <div class="hq-thumbs" id="hqThumbs" aria-label="Miniaturas das páginas"></div>
       <div class="hq-bar"><input type="range" id="hqSlider" min="1" max="1" value="1" aria-label="Página"><span id="hqLabel"></span></div>

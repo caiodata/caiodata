@@ -5,7 +5,7 @@ import { importComics, renderShelf, bindShelf, viewer, bindViewer, isComicArchiv
 import { Player, PIPER_VOICES } from './player.js';
 
 window.__inArtifact = !!(window.claude && typeof window.claude.use === 'function');
-import { $, $$, esc, uid, fmtMin, toast, modal, openSheet, closeSheet, saveFile, richText } from './ui.js';
+import { $, $$, esc, uid, fmtMin, toast, modal, openSheet, closeSheet, saveFile, richText, attachPinch } from './ui.js';
 import * as ai from './ai.js';
 import { notes } from './notes.js';
 import { study } from './study.js';
@@ -50,6 +50,7 @@ function applyLook() {
   root.style.setProperty('--read-font', (FONTS.find((f) => f.key === s.font) || FONTS[0]).css);
   $('#dimLayer').style.opacity = s.dim;
   $('#fsOut').textContent = reader.mode === 'pdf' ? Math.round(s.zoom * 100) + '%' : s.fs;
+  try { zoom.label(); } catch (e) { /* ainda iniciando */ }
   $('#lhRange').value = s.lh; $('#mwRange').value = s.mw; $('#dimRange').value = 1 - s.dim;
   const fl = s.flow || 'swipe';
   $$('#flowSeg [data-flow]').forEach((b) => b.classList.toggle('active', b.dataset.flow === fl));
@@ -390,6 +391,7 @@ const reader = {
     $('#modeText').classList.toggle('active', m === 'text'); $('#modeText').setAttribute('aria-pressed', m === 'text');
     $('#modePdf').classList.toggle('active', m === 'pdf'); $('#modePdf').setAttribute('aria-pressed', m === 'pdf');
     $('#pageText').hidden = false; $('#pagePdf').hidden = true;
+    $('#pageText').classList.toggle('img-mode', m === 'pdf');
     if (!silent) { store.saveSettings({ lastMode: m }); this.rerender(); }
     applyLook();
   },
@@ -471,7 +473,10 @@ const reader = {
       await this.fillSection(this.pageEl(n), n);
     }
     $('#rScroll').scrollTop = 0;
+    $('#rScroll').scrollLeft = 0;
     this.highlight(false);
+    zoom.wide();
+    zoom.label();
   },
 
   /** Seta, botão, teclado: no modo "deslizar" a troca é animada. */
@@ -615,9 +620,8 @@ document.addEventListener('click', (e) => {
   if (!e.target.closest('.menu,#sleepBtn,#rateBtn')) closeMenus();
 });
 function stepSize(d) {
-  const s = S();
-  if (reader.mode === 'pdf') { store.saveSettings({ zoom: Math.max(0.5, Math.min(3, Math.round((s.zoom + d * 0.15) * 100) / 100)) }); applyLook(); reader.rerender(); }
-  else { store.saveSettings({ fs: Math.max(13, Math.min(40, s.fs + d)) }); applyLook(); reader.highlight(true); }
+  const r = $('#rScroll').getBoundingClientRect();
+  zoom.by(d > 0 ? 1.15 : 1 / 1.15, r.left + r.width / 2, r.top + r.height * 0.4);
 }
 $('#fsUp').onclick = () => stepSize(1);
 $('#fsDown').onclick = () => stepSize(-1);
@@ -682,7 +686,13 @@ document.addEventListener('keydown', (e) => {
 const drag = { on: false };
 const rs = $('#rScroll');
 rs.addEventListener('pointerdown', (e) => {
-  if (reader.flow() !== 'swipe' || reader.turning || !reader.doc) return;
+  if (drag.on && e.pointerId !== drag.id) { // segundo dedo: é pinça, não arraste
+    drag.on = false; document.body.classList.remove('dragging');
+    const st = $('#pageText'); st.style.transition = ''; st.style.opacity = ''; if (!zoom.live) st.style.transform = '';
+    return;
+  }
+  if (reader.flow() !== 'swipe' || reader.turning || !reader.doc || zoom.live) return;
+  if (rs.scrollWidth > rs.clientWidth + 4) return; // página com zoom mais larga que a tela: arrastar move a página
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   if (e.target.closest('button,a,input,select,textarea,.pop,.sample-banner')) return;
   Object.assign(drag, { on: true, active: false, id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(), dx: 0, mouse: e.pointerType === 'mouse' });
@@ -730,6 +740,131 @@ rs.addEventListener('wheel', (e) => {
 }, { passive: true });
 let resizeT;
 window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (curView === 'leitor' && (reader.mode === 'pdf' || reader.noText || reader.flow() === 'scroll')) reader.rerender(); }, 250); });
+
+/* ---------------- zoom (qualquer tipo de arquivo) ----------------
+   Páginas de texto: o zoom muda o tamanho da letra e o texto se reorganiza, mantendo o trecho lido no lugar.
+   Páginas de imagem (PDF no modo Original e páginas sem texto): zoom real, redesenhado em alta resolução. */
+const zoom = {
+  live: null,
+  kindAt(x, y) {
+    if (reader.mode === 'pdf') return 'img';
+    const el = document.elementFromPoint(x, y);
+    const sec = (el && el.closest && el.closest('#pageText .pg')) || reader.pageEl(reader.page);
+    return sec && sec.querySelector('.page-img canvas') ? 'img' : 'text';
+  },
+  value(kind) { return kind === 'img' ? S().zoom : S().fs / 20; },
+  label() {
+    if (!reader.doc) return;
+    const r = $('#rScroll').getBoundingClientRect();
+    const k = this.kindAt(r.left + r.width / 2, r.top + r.height * 0.4);
+    $('#zVal').textContent = Math.round(this.value(k) * 100) + '%';
+    $('#zVal').title = k === 'img' ? 'Zoom da página (toque para voltar a 100%)' : 'Tamanho do texto (toque para voltar ao padrão)';
+  },
+  begin(x, y) {
+    if (!reader.doc || reader.turning) return;
+    const pt = $('#pageText'), r = pt.getBoundingClientRect();
+    this.live = { kind: this.kindAt(x, y), x, y, s: 1 };
+    pt.style.transition = 'none';
+    pt.style.transformOrigin = `${x - r.left}px ${y - r.top}px`;
+  },
+  preview(s) {
+    if (!this.live) return;
+    const lim = this.live.kind === 'img' ? [0.5 / S().zoom, 4 / S().zoom] : [13 / S().fs, 48 / S().fs];
+    this.live.s = Math.max(lim[0], Math.min(lim[1], s));
+    $('#pageText').style.transform = `scale(${this.live.s})`;
+  },
+  async finish() {
+    const L = this.live; if (!L) return;
+    this.live = null;
+    const pt = $('#pageText');
+    const done = () => { pt.style.transform = ''; pt.style.transformOrigin = ''; pt.style.transition = ''; };
+    if (Math.abs(L.s - 1) < 0.02) { done(); return; }
+    await this.apply(L.kind, L.s, L.x, L.y, done);
+  },
+  /** Aplica o fator mantendo o ponto (x, y) parado na tela. */
+  async apply(kind, f, x, y, beforeLayout) {
+    const sc = $('#rScroll');
+    sc.style.scrollBehavior = 'auto'; // posicionamento instantâneo (a rolagem suave desloca a âncora)
+    if (kind === 'text') {
+      const fs = Math.max(13, Math.min(48, Math.round(S().fs * f)));
+      // âncora: a frase sob o ponto (ou a primeira visível)
+      let el = document.elementFromPoint(x, y); el = el && el.closest && el.closest('#pageText .s');
+      if (!el) el = $$('#pageText .s').find((t) => t.getBoundingClientRect().bottom > sc.getBoundingClientRect().top + 80);
+      beforeLayout && beforeLayout();
+      const before = el ? el.getBoundingClientRect().top : 0;
+      store.saveSettings({ fs }); applyLook();
+      if (el) sc.scrollTop += el.getBoundingClientRect().top - before;
+      reader.highlight(false);
+    } else {
+      const z = Math.max(0.5, Math.min(4, Math.round(S().zoom * f * 20) / 20));
+      // âncora: o ponto da imagem sob o dedo/cursor
+      const el = document.elementFromPoint(x, y);
+      let cv = el && el.closest && el.closest('.page-img') ? el.closest('.page-img').querySelector('canvas') : null;
+      const sec = cv ? cv.closest('.pg') : (el && el.closest && el.closest('#pageText .pg')) || reader.pageEl(reader.page);
+      if (!cv && sec) cv = sec.querySelector('canvas');
+      beforeLayout && beforeLayout();
+      const r0 = cv ? cv.getBoundingClientRect() : null;
+      const fx = r0 ? (x - r0.left) / r0.width : 0.5, fy = r0 ? (y - r0.top) / r0.height : 0;
+      const page = sec ? +sec.dataset.page : reader.page;
+      store.saveSettings({ zoom: z }); applyLook();
+      await reader.show(page, { force: true });
+      const nsec = reader.pageEl(page), ncv = nsec && nsec.querySelector('canvas');
+      if (ncv) {
+        const r1 = ncv.getBoundingClientRect();
+        sc.scrollLeft += r1.left + fx * r1.width - x;
+        sc.scrollTop += r1.top + fy * r1.height - y;
+      }
+    }
+    this.wide();
+    this.label();
+    setTimeout(() => { sc.style.scrollBehavior = ''; }, 50);
+  },
+  /** Página mais larga que a tela: libera o arraste para os lados (e desliga o "virar página" por arraste). */
+  wide() { const sc = $('#rScroll'); sc.dataset.wide = sc.scrollWidth > sc.clientWidth + 4 ? '1' : ''; },
+  /** Botões, teclado e roda do mouse (sem pré-visualização). */
+  by(f, x, y) { return this.apply(this.kindAt(x, y), f, x, y); },
+  /** Volta a 100%: página do tamanho da tela, ou letra no tamanho padrão (20). */
+  reset() {
+    const r = $('#rScroll').getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height * 0.4, k = this.kindAt(x, y);
+    const cur = this.value(k);
+    if (Math.abs(cur - 1) < 0.01) return;
+    return this.apply(k, 1 / cur, x, y);
+  },
+};
+attachPinch(rs, { enabled: () => curView === 'leitor' && !!reader.doc, start: (x, y) => zoom.begin(x, y), move: (sc) => zoom.preview(sc), end: () => zoom.finish() });
+// Ctrl + roda (e pinça do trackpad no Chrome/Edge/Firefox): pré-visualiza e aplica quando para
+{
+  let t = 0, acc = 1;
+  rs.addEventListener('wheel', (e) => {
+    if (!e.ctrlKey || !reader.doc) return;
+    e.preventDefault();
+    if (!zoom.live) { zoom.begin(e.clientX, e.clientY); acc = 1; }
+    acc *= Math.exp(-e.deltaY * 0.01);
+    zoom.preview(acc);
+    clearTimeout(t); t = setTimeout(() => zoom.finish(), 220);
+  }, { passive: false });
+}
+// duplo toque/clique numa página de imagem: 100% <-> 200%
+{
+  let last = 0, lx = 0, ly = 0;
+  $('#pageText').addEventListener('click', (e) => {
+    const img = e.target.closest('.page-img'); if (!img) return;
+    const now = Date.now();
+    if (now - last < 320 && Math.hypot(e.clientX - lx, e.clientY - ly) < 40) {
+      last = 0;
+      const z = S().zoom;
+      zoom.apply('img', z > 1.05 ? 1 / z : 2 / z, e.clientX, e.clientY);
+    } else { last = now; lx = e.clientX; ly = e.clientY; }
+  });
+}
+$('#zIn').onclick = () => stepSize(1);
+$('#zOut').onclick = () => stepSize(-1);
+$('#zVal').onclick = () => zoom.reset();
+document.addEventListener('keydown', (e) => {
+  if (curView !== 'leitor' || e.ctrlKey || e.metaKey || e.target.closest('input,select,textarea') || !$('#modal').hidden) return;
+  if (e.key === '+' || e.key === '=') { e.preventDefault(); stepSize(1); }
+  else if (e.key === '-' || e.key === '_') { e.preventDefault(); stepSize(-1); }
+});
 
 /* ---------------- player na interface ---------------- */
 function status(msg) { $('#plStatus').textContent = msg || ''; }
