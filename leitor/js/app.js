@@ -354,7 +354,7 @@ const reader = {
     this.extractAll(b);
     if (this.autoplay) { this.autoplay = false; player.play(); }
   },
-  leave() { document.body.style.overflow = ''; $('#typePanel').hidden = true; closeMenus(); notes.closePopover(); this.sampleEnd = null; this.flushRead(); },
+  leave() { hud.reset(); document.body.style.overflow = ''; $('#typePanel').hidden = true; closeMenus(); notes.closePopover(); this.sampleEnd = null; this.flushRead(); },
   /** Vai até um trecho e o destaca brevemente (sincroniza leitura ↔ áudio). */
   async goTo(pos, quiet) {
     if (pos.page !== this.page || this.flow() === 'scroll') await this.show(pos.page);
@@ -416,6 +416,7 @@ const reader = {
     const left = N - n;
     $('#pgLeft').textContent = left ? `${left} ${left === 1 ? 'página restante' : 'páginas restantes'}` : 'Última página';
     $('#pgLabel').textContent = `${n} / ${N}`;
+    if (document.body.classList.contains('hud-off')) hud.page();
     $('#pgPrev').disabled = n <= 1; $('#pgNext').disabled = n >= N;
   },
   /** Chamado sempre que a página "atual" muda (por seta, arraste, rolagem ou pela voz). */
@@ -656,7 +657,11 @@ $('#alJust').onclick = () => { store.saveSettings({ align: 'justify' }); applyLo
 $('#pageText').addEventListener('click', (e) => {
   if (e.target.closest('#sampleExit')) { reader.sampleEnd = null; player.setSleep(null); reader.rerender(); return; }
   if (reader.suppressClick) { e.stopPropagation(); return; }
-  if (!e.target.closest('.s')) { notes.closePopover(); return; }
+  if (!e.target.closest('.s')) {
+    e.popWasOpen = !$('#pop').hidden; // o toque que só fecha o menu de trecho não esconde os controles
+    notes.closePopover();
+    return; // esconder/mostrar os controles é tratado na área inteira da página (abaixo)
+  }
   e.stopPropagation();
   notes.openPopover(e);
 });
@@ -871,12 +876,64 @@ attachPinch(rs, { enabled: () => curView === 'leitor' && !!reader.doc, start: (x
     const img = e.target.closest('.page-img'); if (!img) return;
     const now = Date.now();
     if (now - last < 320 && Math.hypot(e.clientX - lx, e.clientY - ly) < 40) {
-      last = 0;
+      last = 0; clearTimeout(hud.tapT); e.dblZoom = true;
       const z = S().zoom;
       zoom.apply('img', z > 1.05 ? 1 / z : 2 / z, e.clientX, e.clientY);
     } else { last = now; lx = e.clientX; ly = e.clientY; }
   });
 }
+/* ---------------- leitura imersiva: esconder controles e tela cheia ---------------- */
+// toque em qualquer lugar sem texto da página (margens, entre parágrafos, imagem): esconde/mostra os controles
+$('#rScroll').addEventListener('click', (e) => {
+  if (curView !== 'leitor' || !reader.doc || reader.suppressClick || e.dblZoom) return;
+  if (e.target.closest('#pageText .s, button, a, input, select, textarea, .sample-banner')) return;
+  if (e.popWasOpen ?? !$('#pop').hidden) return;
+  const sel = window.getSelection();
+  if (sel && !sel.isCollapsed) return;
+  // nas páginas de imagem, espera para não confundir com o duplo toque (zoom)
+  if (e.target.closest('.page-img')) { clearTimeout(hud.tapT); hud.tapT = setTimeout(() => hud.toggle(), 330); }
+  else hud.toggle();
+});
+const hud = {
+  tapT: 0,
+  get hidden() { return document.body.classList.contains('hud-off'); },
+  set(hide) {
+    if (hide === this.hidden) return;
+    document.body.classList.toggle('hud-off', hide);
+    if (hide) { closeMenus(); $('#typePanel').hidden = true; $('#toolsMenu').hidden = true; this.page(); }
+    $('#fullToolLbl').textContent = document.fullscreenElement ? 'Sair da tela cheia' : 'Tela cheia';
+  },
+  toggle() { if (curView === 'leitor' && reader.doc) this.set(!this.hidden); },
+  page() {
+    if (!reader.doc) return;
+    const n = reader.page, N = reader.doc.numPages, left = N - n;
+    $('#hudPg').textContent = `${n} / ${N}` + (left ? ` · faltam ${left}` : '');
+  },
+  /** Tela cheia + controles escondidos. Onde o navegador não deixa (iPhone), só esconde os controles. */
+  async fullscreen() {
+    if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch (e) {} this.set(false); return; }
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    let ok = false;
+    if (req) { try { await req.call(el, { navigationUI: 'hide' }); ok = true; } catch (e) { ok = false; } }
+    this.set(true);
+    if (!ok) toast('Este navegador não permite tela cheia aqui: escondi os controles. Toque numa área sem texto para mostrá-los de novo.', 5000);
+    else toast('Toque numa área sem texto para mostrar os controles.', 2600);
+  },
+  reset() { clearTimeout(this.tapT); this.set(false); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); },
+};
+$('#rFull').onclick = () => hud.fullscreen();
+document.addEventListener('fullscreenchange', () => {
+  // saiu da tela cheia (botão voltar, gesto do sistema): mostra os controles de novo
+  if (!document.fullscreenElement && curView === 'leitor') hud.set(false);
+  $('#fullToolLbl').textContent = document.fullscreenElement ? 'Sair da tela cheia' : 'Tela cheia';
+});
+document.addEventListener('keydown', (e) => {
+  if (curView !== 'leitor' || e.target.closest('input,select,textarea') || !$('#modal').hidden) return;
+  if ((e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey) { e.preventDefault(); hud.toggle(); }
+  else if (e.key === 'Escape' && hud.hidden && $('#pop').hidden && $('#sheet').hidden && $('#typePanel').hidden) { e.preventDefault(); hud.set(false); }
+});
+
 $('#zIn').onclick = () => stepSize(1);
 $('#zOut').onclick = () => stepSize(-1);
 $('#zVal').onclick = () => zoom.reset();
@@ -1230,6 +1287,7 @@ $('#toolsMenu').onclick = (e) => {
   if (t === 'study') study.open('guide');
   if (t === 'ambient') ambientPanel();
   if (t === 'focus') focus.on ? focus.exit() : focus.enter();
+  if (t === 'full') hud.fullscreen();
   if (t === 'mode') reader.setMode(reader.mode === 'text' ? 'pdf' : 'text');
 };
 $('#sheetClose').onclick = () => closeSheet();

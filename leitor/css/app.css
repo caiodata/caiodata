@@ -710,3 +710,17 @@ body.focus .zoom-pill:hover{opacity:1}
 .hq-menu .hq-mrow input[type=range]{max-width:170px}
 .hq-menu .hq-mrow output{font-weight:500;color:#a3a3a8;margin-left:4px;font-variant-numeric:tabular-nums}
 .comic-view .switch:checked{background:#e8b04a}
+
+/* ================= v9: leitura imersiva (controles escondidos / tela cheia) ================= */
+.wide-only{display:inline-grid}
+@media (max-width:600px){.wide-only{display:none}}
+.reader-top,.player,#view-leitor .zoom-pill{transition:transform .28s ease,opacity .28s ease}
+.hud-off .reader-top{transform:translateY(-115%);opacity:0;pointer-events:none}
+.hud-off .player{transform:translateY(115%);opacity:0;pointer-events:none}
+.hud-off #view-leitor .zoom-pill,.hud-off .tools-menu,.hud-off #sleepMenu,.hud-off #rateMenu{opacity:0;pointer-events:none}
+.hud-off .r-scroll{padding-top:calc(28px + var(--safe-t));padding-bottom:calc(64px + var(--safe-b))}
+.hud-off .r-scroll .page-turn{opacity:.35}
+.hud-pg{position:absolute;z-index:3;left:0;right:0;bottom:calc(10px + var(--safe-b));text-align:center;font:500 12px var(--ui-font);color:var(--muted);font-variant-numeric:tabular-nums;opacity:0;pointer-events:none;transition:opacity .3s}
+.hud-off .hud-pg{opacity:.75}
+.hud-pg{left:50%;right:auto;transform:translateX(-50%);padding:3px 12px;border-radius:999px;background:color-mix(in srgb,var(--bg) 92%,transparent);white-space:nowrap}
+.hud-off .toast{bottom:calc(60px + var(--safe-b))}
