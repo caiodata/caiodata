@@ -806,3 +806,6 @@ body.kid-mode .reader-top,body.kid-mode #view-leitor .zoom-pill,body.kid-mode .t
 .about-tbl td{padding:7px 0;border-bottom:1px solid var(--line);vertical-align:top}
 .about-tbl td:first-child{color:var(--muted);width:42%;padding-right:10px}
 ::highlight(mydict){text-decoration:underline dotted var(--accent);text-decoration-thickness:2px;text-underline-offset:3px}
+/* menu ⋯ do leitor: cabe na tela e rola por dentro quando há muitas opções */
+.tools-menu{max-height:calc(100vh - 66px - var(--safe-t) - 24px - var(--safe-b));max-height:calc(100dvh - 66px - var(--safe-t) - 24px - var(--safe-b));overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+@media (max-width:600px){.tools-menu button{padding-top:11px;padding-bottom:11px}}
