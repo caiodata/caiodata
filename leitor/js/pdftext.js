@@ -2,8 +2,77 @@
 const pdfjsLib = window.pdfjsLib;
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.js', import.meta.url).href;
 
+/* Um só "motor" do PDF (worker) para o app todo: abrir outro livro não o carrega de novo. */
+let sharedWorker = null;
+function worker() {
+  try { if (!sharedWorker || sharedWorker.destroyed) sharedWorker = new pdfjsLib.PDFWorker({ name: 'folha-pdf' }); } catch (e) { sharedWorker = null; }
+  return sharedWorker || undefined;
+}
+const BASE = { isEvalSupported: false, disableFontFace: false };
+
+/** Abre a partir de um ArrayBuffer (usado na importação; o buffer original continua utilizável). */
 export async function openPdf(buffer) {
-  const task = pdfjsLib.getDocument({ data: new Uint8Array(buffer.slice(0)), isEvalSupported: false, disableFontFace: false });
+  const task = pdfjsLib.getDocument({ ...BASE, data: new Uint8Array(buffer.slice(0)), worker: worker() });
+  return task.promise;
+}
+
+const RANGE_MIN = 3 * 1024 * 1024; // acima disso, lê só os pedaços necessários
+/** Abre a partir de um Blob salvo no aparelho. Arquivos grandes são lidos aos pedaços: a primeira página
+ *  aparece sem carregar o arquivo inteiro na memória (e sem cópias extras). */
+export async function openPdfBlob(blob) {
+  if (blob.size < RANGE_MIN) {
+    const task = pdfjsLib.getDocument({ ...BASE, data: new Uint8Array(await blob.arrayBuffer()), worker: worker() });
+    return task.promise;
+  }
+  const first = new Uint8Array(await blob.slice(0, 65536).arrayBuffer());
+  return openByRanges(blob.size, first, (begin, end) => blob.slice(begin, end).arrayBuffer());
+}
+
+/** Abre um PDF da nuvem. Se o servidor aceitar pedidos por partes, só baixa o que a página precisa
+ *  (e o resto em segundo plano); se não, baixa o arquivo mostrando o progresso. Devolve {pdf, full}
+ *  onde full é uma Promise do arquivo completo (para guardar no aparelho). */
+export async function openPdfUrl(url, onProgress) {
+  let r;
+  try { r = await fetch(url, { headers: { Range: 'bytes=0-65535' } }); } catch (e) { r = null; }
+  const total = r && r.status === 206 ? +((r.headers.get('Content-Range') || '').split('/')[1] || 0) : 0;
+  // pela internet, um download contínuo é mais rápido que muitos pedidos pequenos; por partes só para arquivos enormes
+  if (r && r.status === 206 && total > 100 * 1024 * 1024) {
+    const first = new Uint8Array(await r.arrayBuffer());
+    const pdf = await openByRanges(total, first, async (begin, end) => {
+      const x = await fetch(url, { headers: { Range: `bytes=${begin}-${end - 1}` } });
+      if (x.status !== 206) throw new Error('range');
+      return x.arrayBuffer();
+    });
+    // o arquivo completo (para guardar no aparelho) só é baixado depois, para não disputar a internet com a página atual
+    const full = () => fetch(url).then((x) => (x.ok ? x.blob() : null)).catch(() => null);
+    return { pdf, full, size: total };
+  }
+  // sem partes: baixa tudo com progresso
+  const blob = await downloadWithProgress(r && r.status === 200 ? r : await fetch(url), onProgress);
+  return { pdf: await openPdfBlob(blob), full: () => Promise.resolve(blob), size: blob.size, downloaded: true };
+}
+
+export async function downloadWithProgress(resp, onProgress) {
+  if (!resp.ok) throw new Error('Arquivo não encontrado na nuvem');
+  const total = +(resp.headers.get('Content-Length') || 0);
+  if (!resp.body || !resp.body.getReader) return resp.blob();
+  const reader = resp.body.getReader(), parts = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); got += value.length;
+    onProgress && onProgress(got, total);
+  }
+  return new Blob(parts, { type: resp.headers.get('Content-Type') || 'application/octet-stream' });
+}
+
+function openByRanges(length, first, read) {
+  const tr = new pdfjsLib.PDFDataRangeTransport(length, first);
+  tr.requestDataRange = (begin, end) => {
+    read(begin, end).then((buf) => tr.onDataRange(begin, new Uint8Array(buf))).catch((e) => console.warn('pdf range', e));
+  };
+  const task = pdfjsLib.getDocument({ ...BASE, range: tr, length, rangeChunkSize: 131072, disableAutoFetch: true, disableStream: true, worker: worker() });
   return task.promise;
 }
 

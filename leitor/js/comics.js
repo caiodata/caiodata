@@ -3,7 +3,7 @@
    zoom por pinça / duplo toque, miniaturas e progresso sincronizado. */
 import { store } from './store.js';
 import { $, $$, esc, uid, toast, modal, attachPinch } from './ui.js';
-import { openPdf, renderPage } from './pdftext.js';
+import { openPdfBlob, renderPage } from './pdftext.js';
 import { wake } from './wake.js';
 
 const IMG = /\.(jpe?g|png|gif|webp|avif|bmp)$/i;
@@ -112,7 +112,7 @@ class TarComic {
 /** PDF tratado como HQ: cada página vira uma imagem. */
 class PdfComic {
   constructor(blob) { this.blob = blob; }
-  async init() { this.pdf = await openPdf(await this.blob.arrayBuffer()); this.n = this.pdf.numPages; this.info = null; return this; }
+  async init() { this.pdf = await openPdfBlob(this.blob); this.n = this.pdf.numPages; this.info = null; return this; }
   async page(i) {
     const w = Math.min(2200, Math.round(Math.max(screen.width, screen.height) * Math.min(devicePixelRatio || 1, 2)));
     const c = document.createElement('canvas');

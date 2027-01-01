@@ -1,6 +1,6 @@
 /* Documentos: abre PDFs (pdf.js) e converte outros formatos de texto num "livro de texto" paginado.
    Formatos: EPUB, MOBI/AZW/AZW3/PRC (Kindle sem DRM), DOCX, ODT, FB2, RTF, HTML/XHTML, Markdown, TXT e qualquer arquivo de texto puro. */
-import { openPdf, readMeta, renderCover, renderPage, extractPage, detectLang } from './pdftext.js';
+import { openPdf, openPdfBlob, openPdfUrl, downloadWithProgress, readMeta, renderCover, renderPage, extractPage, detectLang } from './pdftext.js';
 
 export const ACCEPT = '.pdf,.epub,.mobi,.azw,.azw3,.prc,.docx,.odt,.fb2,.rtf,.html,.htm,.xhtml,.md,.markdown,.txt,.text,.cbr,.cbz,.cb7,.cbt,application/pdf,application/epub+zip,text/*';
 export const FORMATS_LABEL = 'PDF, EPUB, MOBI/AZW3, DOCX, ODT, FB2, RTF, HTML, Markdown, TXT e quadrinhos (CBR, CBZ, CB7, CBT)';
@@ -83,7 +83,21 @@ async function imagesDoc(blob) {
 export async function openBookFile(blob, book) {
   if (book.format === 'images') return imagesDoc(blob);
   if (book.format === 'text' || blob.type === 'application/json') return textDoc(JSON.parse(await blob.text()));
-  return pdfDoc(await openPdf(await blob.arrayBuffer()));
+  return pdfDoc(await openPdfBlob(blob));
+}
+
+/** Livro que não está neste aparelho: abre direto da nuvem (PDF por partes quando possível), mostrando o progresso,
+ *  e guarda o arquivo completo no aparelho para a próxima vez. */
+export async function openBookRemote(book, url, onProgress, keep) {
+  if (book.format === 'pdf') {
+    const { pdf, full, size, downloaded } = await openPdfUrl(url, onProgress);
+    if (downloaded) full().then((blob) => blob && keep(blob));
+    else if (size <= 80 * 1024 * 1024) setTimeout(() => full().then((blob) => blob && keep(blob)).catch(() => {}), 6000);
+    return pdfDoc(pdf);
+  }
+  const blob = await downloadWithProgress(await fetch(url), onProgress);
+  keep(blob);
+  return openBookFile(blob, book);
 }
 
 /* ---------------- importação ---------------- */

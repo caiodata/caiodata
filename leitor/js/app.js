@@ -1,6 +1,6 @@
 import { store, dayKey } from './store.js';
 import { chunkText, detectLang } from './pdftext.js';
-import { importFile, openBookFile, ACCEPT, FORMATS_LABEL } from './docs.js';
+import { importFile, openBookFile, openBookRemote, ACCEPT, FORMATS_LABEL } from './docs.js';
 import { importComics, renderShelf, bindShelf, viewer, bindViewer, isComicArchiveName, isImageName, resumeCloud, comicArchiveToStored, openImagePages, comicCover } from './comics.js';
 import { Player, PIPER_VOICES } from './player.js';
 
@@ -727,19 +727,31 @@ const reader = {
     if (this.doc) { this.doc.destroy(); this.doc = null; }
     this.book = b; this.cache = {}; this.pending = {};
     $('#rTitle').textContent = b.title; $('#rMeta').textContent = 'Abrindo…';
-    $('#pageText').innerHTML = '<p class="notext">Abrindo o livro…</p>';
+    $('#pageText').innerHTML = '<p class="notext" id="openMsg">Abrindo o livro…</p>';
+    const slow = setTimeout(() => { const m = document.getElementById('openMsg'); if (m && this.book === b && !this.doc) m.innerHTML = m.textContent + '<br><small>Arquivos grandes podem levar alguns segundos na primeira vez.</small>'; }, 6000);
     try {
-      const blob = await store.getFile(b);
-      if (!blob) throw new Error('O arquivo deste livro não está neste aparelho. Abra-o no aparelho onde foi adicionado' + (store.cloudOn ? '' : ' ou use a versão na nuvem') + '.');
-      this.doc = await openBookFile(blob, b);
+      const local = await store.getLocalFile(b.id);
+      let doc;
+      if (local) doc = await openBookFile(local, b);
+      else if (b.assetId) {
+        const msg = (got, total) => { const m = document.getElementById('openMsg'); if (m && this.book === b) m.textContent = total ? `Baixando da nuvem… ${Math.round(got / total * 100)}%` : `Baixando da nuvem… ${(got / 1048576).toFixed(1).replace('.', ',')} MB`; };
+        doc = await openBookRemote(b, '/_blob/' + b.assetId, msg, (blob) => store.putLocalFile(b.id, blob).catch(() => {}));
+      } else throw new Error('O arquivo deste livro não está neste aparelho. Abra-o no aparelho onde foi adicionado' + (store.cloudOn ? '' : ' ou use a versão na nuvem') + '.');
+      if (this.book !== b) { doc.destroy(); return; }
+      this.doc = doc;
       $('.reader-top .seg').hidden = this.doc.kind !== 'pdf' || !!this.doc.imagesOnly;
       const saved = await store.getText(b.id);
       if (saved && saved.pages) this.cache = saved.pages;
     } catch (err) {
-      $('#pageText').innerHTML = `<p class="notext">${esc(err.message || 'Não foi possível abrir este PDF.')}</p>`;
+      clearTimeout(slow);
+      if (this.book !== b) return;
+      console.warn('abrir livro', err);
+      $('#pageText').innerHTML = `<div class="notext"><p>${esc(err.message && !/^(TypeError|RangeError|UnknownErrorException)/.test(err.name) ? err.message : 'Não foi possível abrir este arquivo agora.')}</p><button class="btn glass primary" id="openRetry">Tentar de novo</button></div>`;
+      $('#openRetry').onclick = () => { this.book = null; this.open(b.id); };
       $('#rMeta').textContent = '';
       return;
     }
+    clearTimeout(slow);
     if (this.book !== b) return;
     b.lastOpenedAt = Date.now();
     store.saveBook(b, { soon: true });
@@ -790,12 +802,14 @@ const reader = {
   saveTextSoon() {
     clearTimeout(this.textT);
     const id = this.book.id;
-    this.textT = setTimeout(() => store.putText(id, { pages: this.cache }), 3000);
+    this.textT = setTimeout(() => store.putText(id, { pages: this.cache }), 8000);
   },
   async extractAll(b) {
-    // extrai o livro inteiro em segundo plano para navegação e leitura sem esperas
+    // extrai o livro inteiro em segundo plano (busca, sumário, voz), depois que a página já apareceu
+    await new Promise((r) => setTimeout(r, 1500));
+    const idle = () => new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(() => r(), { timeout: 400 }) : setTimeout(r, 40)));
     for (let n = 1; this.doc && this.book === b && n <= this.doc.numPages; n++) {
-      if (!this.cache[n]) { await this.getPage(n); await new Promise((r) => setTimeout(r, 15)); }
+      if (!this.cache[n]) { await idle(); if (this.doc && this.book === b) await this.getPage(n); }
     }
   },
 
