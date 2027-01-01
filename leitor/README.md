@@ -12,6 +12,14 @@ App web (PWA) para ler e ouvir livros em PDF, no celular e no computador.
 - **Métricas**: minutos ouvidos e lendo, páginas lidas por dia, sequência de dias, por livro, mapa das últimas 18 semanas.
 - **Nuvem**: aberto pelo Claude, a biblioteca, os PDFs (até 20 MB cada), progresso, ajustes e métricas sincronizam entre aparelhos. Fora do Claude, tudo fica no IndexedDB do aparelho.
 
+### Mais opções de leitura e de biblioteca
+- **No leitor (qualquer formato):** sumário com o capítulo atual, marcadores e citações; busca no livro (sem diferenciar acentos); capítulo e página do capítulo na barra de cima; 8 temas (Claro, Sépia, Escuro, Noite, Contraste, Sépia forte, Crepúsculo, Matrix); 11 fontes; espessura da letra; alinhamento à esquerda, justificado, centro ou direita; hifenização; espaço entre parágrafos e recuo; duas páginas na horizontal (quando a página cabe na tela); margens laterais.
+- **Gestos (podem ser desligados em Ajustes):** canto superior esquerdo alterna claro/escuro; canto superior direito salva ou tira um marcador; deslizar na borda esquerda muda o brilho.
+- **Menu ⋯:** sobre o documento, meu comentário, compartilhar o arquivo, travar a rotação (Android, em tela cheia), modo infantil (só virar páginas e ouvir; segure o cadeado para sair) e mover para a lixeira.
+- **Meu dicionário:** salve palavras ao tocar no texto (estrangeiras, personagens, termos); elas ficam sublinhadas nos livros.
+- **Biblioteca:** “Quero ler”, coleções, autores e formatos (em Organizar), anotações de todos os livros, lixeira com restauração (apaga de vez após 30 dias), visão em grade ou lista, ordenar por autor, formato ou tamanho.
+- **Ajustes:** abrir o último livro ao iniciar e tela cheia ao abrir um livro.
+
 ### Versão 2
 - **Anotações:** destaques em 4 cores, notas, citações favoritas e marcadores (botão ou voz: “salvar esse trecho”, “nota: …”). Exportação em PDF ou Markdown.
 - **Ao tocar no texto:** ouvir dali, dicionário e tradução da palavra ou do trecho, compartilhar a citação como imagem 1080×1920 para stories.

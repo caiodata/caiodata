@@ -72,7 +72,7 @@ export const notes = {
     const existing = this.list().filter((n) => n.page === page && n.type !== 'bookmark' && inRange(n, p1, c1));
     const m = $('#pop');
     m.innerHTML = `
-      ${word ? `<div class="pop-word"><b>${esc(word)}</b><span><button class="chip glass" data-pa="dict">Dicionário</button><button class="chip glass" data-pa="tr-word">Traduzir</button></span></div>` : ''}
+      ${word ? `<div class="pop-word"><b>${esc(word)}</b><span><button class="chip glass" data-pa="dict">Dicionário</button><button class="chip glass" data-pa="tr-word">Traduzir</button>${this.saveDict ? '<button class="chip glass" data-pa="savedict" aria-label="Salvar no meu dicionário">+ Meu</button>' : ''}</span></div>` : ''}
       <div class="pop-row">
         <button class="pa" data-pa="listen"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>Ouvir daqui</button>
         ${COLORS.map(([c, l]) => `<button class="sw-c c-${c}" data-pa="hl" data-c="${c}" aria-label="Destacar em ${l}"></button>`).join('')}
@@ -97,6 +97,7 @@ export const notes = {
     const { player, reader } = this.ctx;
     const base = { page: p.page, para: p.para, chunk: p.chunk, endPara: p.endPara, endChunk: p.endChunk, text: p.text };
     const out = $('#popOut');
+    if (kind === 'savedict') { const w = this._lastDict && this._lastDict.word && p.word && this._lastDict.word.toLowerCase().startsWith(p.word.toLowerCase().slice(0, 3)) ? this._lastDict : { word: p.word || '', def: '' }; this.closePopover(); this.saveDict(w.word, w.def); return; }
     if (kind === 'listen') { this.closePopover(); window.getSelection()?.removeAllRanges(); player.jump({ page: p.page, para: p.para, chunk: p.chunk }, true); return; }
     if (kind === 'hl') { await this.add({ ...base, type: 'highlight', color: el.dataset.c }); toast('Trecho destacado'); }
     if (kind === 'quote') { await this.add({ ...base, type: 'quote' }); toast('Citação salva nas favoritas'); }
@@ -122,7 +123,9 @@ export const notes = {
           out.innerHTML = `<div class="dict"><b>${esc(d.lemma || d.word || p.word)}</b> <i class="muted">${esc(d.pos || '')}</i>
             ${kind === 'dict' ? `<p>${esc(d.definition || '')}</p>${d.other ? `<p class="muted">Também: ${esc(d.other)}</p>` : ''}${d.example ? `<p class="muted">Ex.: ${esc(d.example)}</p>` : ''}` : ''}
             <p><span class="muted">Tradução:</span> ${esc(d.translation || '')}</p>
-            ${kind === 'tr-word' && d.sentence_translation ? `<p class="muted">${esc(d.sentence_translation)}</p>` : ''}</div>`;
+            ${kind === 'tr-word' && d.sentence_translation ? `<p class="muted">${esc(d.sentence_translation)}</p>` : ''}
+            ${this.saveDict ? '<p><button class="chip glass" data-pa="savedict">+ Meu dicionário</button></p>' : ''}</div>`;
+          this._lastDict = { word: d.lemma || d.word || p.word, def: [d.definition, d.translation && 'Tradução: ' + d.translation].filter(Boolean).join(' · ') };
         }
       } catch (e) { out.innerHTML = `<p class="muted">${esc(e.code === 'no_ai' ? ai.NO_AI : ai.errText(e))}</p>`; }
       placePop($('#pop'), null);

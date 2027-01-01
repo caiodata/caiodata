@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Leitor e Audiolivros</title>
+<title>Biblioteca</title>
 <meta name="description" content="Leitor de livros (PDF, EPUB, MOBI, DOCX e mais) com voz IA, biblioteca e métricas de leitura.">
 <meta name="theme-color" content="#fbfaf7">
 <link rel="manifest" href="manifest.webmanifest">
@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=Lora:ital,wght@0,400;0,600;1,400&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300..700&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,300..700&family=Lora:ital,wght@0,400..700;1,400..700&family=Source+Serif+4:opsz,wght@8..60,300..700&family=Atkinson+Hyperlegible:wght@400;700&family=Merriweather:wght@300..700&family=Noto+Serif:wght@300..700&family=Roboto:wght@300..700&family=Comfortaa:wght@300..700&family=Alice&display=swap">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -74,9 +74,13 @@
         <div class="chips" role="tablist" id="filterChips">
           <button class="chip glass active" data-filter="all">Todos</button>
           <button class="chip glass" data-filter="reading">Lendo</button>
+          <button class="chip glass" data-filter="toread">Quero ler</button>
           <button class="chip glass" data-filter="unread">Não iniciados</button>
           <button class="chip glass" data-filter="done">Concluídos</button>
           <button class="chip glass" data-filter="fav">Favoritos</button>
+          <button class="chip glass" data-org="1">Organizar</button>
+          <button class="chip glass" data-filter="trash" id="trashChip" hidden>Lixeira</button>
+          <button class="chip glass active org-on" id="orgChip" hidden></button>
         </div>
         <select id="sortSel" class="glass select" aria-label="Ordenar">
           <option value="recent">Lidos recentemente</option>
@@ -84,7 +88,11 @@
           <option value="title">Título (A–Z)</option>
           <option value="progress">Progresso</option>
           <option value="pages">Nº de páginas</option>
+          <option value="author">Autor (A–Z)</option>
+          <option value="format">Formato</option>
+          <option value="size">Tamanho do arquivo</option>
         </select>
+        <button class="icon-btn glass" id="viewBtn" aria-label="Mudar a visão: grade ou lista"></button>
       </div>
 
       <div id="continueCard"></div>
@@ -264,6 +272,11 @@
         </div>
         <div class="card">
           <h3>Durante a leitura</h3>
+          <label class="engine" style="grid-template-columns:auto 1fr" for="optOpenLast"><input type="checkbox" id="optOpenLast"><b>Abrir o último livro ao iniciar</b><small>O app já começa no livro que você estava lendo.</small></label>
+          <label class="engine" style="grid-template-columns:auto 1fr" for="optAutoFull"><input type="checkbox" id="optAutoFull"><b>Tela cheia ao abrir um livro</b><small>Esconde as barras do celular e os controles; toque numa área sem texto para vê-los.</small></label>
+          <label class="engine" style="grid-template-columns:auto 1fr" for="optEdgeBright"><input type="checkbox" id="optEdgeBright"><b>Brilho deslizando na borda esquerda</b><small>Deslize o dedo para cima ou para baixo bem na beirada esquerda da página.</small></label>
+          <label class="engine" style="grid-template-columns:auto 1fr" for="optCornerTheme"><input type="checkbox" id="optCornerTheme"><b>Claro/escuro tocando no canto superior esquerdo</b><small>Alterna entre o último tema claro e o último escuro.</small></label>
+          <label class="engine" style="grid-template-columns:auto 1fr" for="optCornerMark"><input type="checkbox" id="optCornerMark"><b>Marcador tocando no canto superior direito</b><small>Salva (ou tira) um marcador na página atual.</small></label>
           <label class="engine" style="grid-template-columns:auto 1fr" for="awakeChk2"><input type="checkbox" id="awakeChk2"><b>Manter a tela ligada enquanto leio</b><small>O celular não apaga a tela sozinho enquanto um livro ou quadrinho está aberto. Se você ficar 10 minutos sem tocar na tela, ela volta a apagar normalmente, para poupar bateria. <span id="awakeState2"></span></small></label>
         </div>
         <div class="card">
@@ -292,6 +305,8 @@
         <button class="icon-btn glass" id="rTools" aria-label="Mais ferramentas"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
       </header>
       <div class="menu tools-menu glass-sheet" id="toolsMenu" hidden>
+        <button data-tool="toc"><svg viewBox="0 0 24 24"><path d="M4 6h2v2H4zm4 0h12v2H8zm-4 5h2v2H4zm4 0h12v2H8zm-4 5h2v2H4zm4 0h12v2H8z"/></svg>Sumário e marcadores</button>
+        <button data-tool="find"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 0 1 5.6 11.2l5 5-1.4 1.4-5-5A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg>Buscar no livro</button>
         <button data-tool="notes"><svg viewBox="0 0 24 24"><path d="M4 4h16v12H8l-4 4zm3 4v2h10V8zm0 4v2h7v-2z"/></svg>Anotações e citações</button>
         <button data-tool="summary"><svg viewBox="0 0 24 24"><path d="M4 5h16v2H4zm0 4h16v2H4zm0 4h10v2H4zm0 4h10v2H4z"/></svg>Resumo do capítulo</button>
         <button data-tool="ask"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 0 0-8.7 15l-1.3 5 5-1.3A10 10 0 1 0 12 2zm1 15h-2v-2h2zm2-6.8-.9.9c-.7.7-1.1 1.3-1.1 2.9h-2v-.5c0-1.1.4-2.1 1.1-2.8l1.2-1.3a1.9 1.9 0 0 0 .6-1.4 2 2 0 0 0-4 0H8a4 4 0 0 1 8 0 3.2 3.2 0 0 1-1 2.2z"/></svg>Perguntar sem spoiler</button>
@@ -299,6 +314,12 @@
         <button data-tool="ambient"><svg viewBox="0 0 24 24"><path d="M12 3v10.6A4 4 0 1 0 14 17V7h4V3z"/></svg>Som ambiente</button>
         <button data-tool="full"><svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z"/></svg><span id="fullToolLbl">Tela cheia</span></button>
         <button data-tool="focus"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 4a6 6 0 1 1 0 12 6 6 0 0 1 0-12zm0 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>Modo foco + pomodoro</button>
+        <button data-tool="about"><svg viewBox="0 0 24 24"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16z"/></svg>Sobre o documento</button>
+        <button data-tool="comment"><svg viewBox="0 0 24 24"><path d="M4 4h16v12H7l-3 3zm2 2v8.2l.2-.2H18V6z"/></svg>Meu comentário</button>
+        <button data-tool="sharefile"><svg viewBox="0 0 24 24"><path d="M18 16a3 3 0 0 0-2.4 1.2l-6.7-3.4a3 3 0 0 0 0-1.6l6.7-3.4A3 3 0 1 0 15 7l-6.7 3.4a3 3 0 1 0 0 3.2L15 17a3 3 0 1 0 3-1z"/></svg>Compartilhar o arquivo</button>
+        <button data-tool="rotate"><svg viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6a6 6 0 0 1 6 6h2a8 8 0 0 0-8-8zm-6 8H4a8 8 0 0 0 8 8v3l4-4-4-4v3a6 6 0 0 1-6-6z"/></svg><span id="rotLbl">Travar a rotação</span></button>
+        <button data-tool="kid"><svg viewBox="0 0 24 24"><path d="M12 2a5 5 0 0 0-5 5v3H6v12h12V10h-1V7a5 5 0 0 0-5-5zm-3 5a3 3 0 0 1 6 0v3H9z"/></svg>Modo infantil</button>
+        <button data-tool="trash"><svg viewBox="0 0 24 24"><path d="M9 3h6l1 2h4v2H4V5h4zm-3 6h12l-1 12H7z"/></svg>Mover para a lixeira</button>
         <button data-tool="mode" class="only-narrow"><svg viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6zm8 1.5V8h4.5z"/></svg><span id="modeToolLbl">Ver página original</span></button>
       </div>
 
@@ -325,20 +346,37 @@
           <div class="font-pick" id="fontPick"></div>
         </div>
         <div class="tp-row">
-          <span>Entrelinha</span>
-          <input type="range" id="lhRange" min="1.3" max="2.2" step="0.05">
+          <span>Entrelinha <output id="lhOut" class="tp-val"></output></span>
+          <input type="range" id="lhRange" min="1.1" max="2.4" step="0.05">
         </div>
         <div class="tp-row">
           <span>Largura</span>
           <input type="range" id="mwRange" min="28" max="48" step="1">
         </div>
-        <div class="tp-row">
+        <div class="tp-row col">
           <span>Alinhamento</span>
-          <div class="seg glass small">
+          <div class="seg glass small" id="alignSeg">
             <button data-align="left" id="alLeft">Esquerda</button>
             <button data-align="justify" id="alJust">Justificado</button>
+            <button data-align="center">Centro</button>
+            <button data-align="right">Direita</button>
           </div>
         </div>
+        <details class="tp-more">
+          <summary>Mais ajustes de texto</summary>
+          <div class="tp-row">
+            <span>Espessura da letra <output id="fwOut" class="tp-val"></output></span>
+            <input type="range" id="fwRange" min="300" max="700" step="50">
+          </div>
+          <div class="tp-row">
+            <span>Espaço entre parágrafos <output id="psOut" class="tp-val"></output></span>
+            <input type="range" id="psRange" min="0" max="2" step="0.1">
+          </div>
+          <label class="tp-row tp-check" for="indentChk"><span>Recuo no início do parágrafo</span><input type="checkbox" id="indentChk" class="switch"></label>
+          <label class="tp-row tp-check" for="hyphChk"><span>Hifenização<small class="muted">Quebra palavras longas no fim da linha</small></span><input type="checkbox" id="hyphChk" class="switch"></label>
+          <label class="tp-row tp-check" for="twoUpChk"><span>Duas páginas na horizontal<small class="muted">Na horizontal, quando a página inteira cabe na tela (tablet, computador ou com os controles escondidos)</small></span><input type="checkbox" id="twoUpChk" class="switch"></label>
+          <label class="tp-row tp-check" for="marginsChk"><span>Margens laterais</span><input type="checkbox" id="marginsChk" class="switch"></label>
+        </details>
         <div class="tp-row col">
           <span>Tema</span>
           <div class="theme-pick compact" id="themePick2"></div>
@@ -369,6 +407,7 @@
         <button id="zIn" aria-label="Aumentar zoom"><svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg></button>
       </div>
       <div class="hud-pg" id="hudPg" aria-hidden="true"></div>
+      <button class="kid-lock glass" id="kidLock" hidden aria-label="Modo infantil: segure para sair"><svg viewBox="0 0 24 24"><path d="M12 2a5 5 0 0 0-5 5v3H6v12h12V10h-1V7a5 5 0 0 0-5-5zm-3 5a3 3 0 0 1 6 0v3H9z"/></svg><span>Segure para sair</span><i></i></button>
       <div class="dim" id="dimLayer" aria-hidden="true"></div>
 
       <footer class="player glass-bar" id="player">

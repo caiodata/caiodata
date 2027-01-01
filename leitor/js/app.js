@@ -5,7 +5,7 @@ import { importComics, renderShelf, bindShelf, viewer, bindViewer, isComicArchiv
 import { Player, PIPER_VOICES } from './player.js';
 
 window.__inArtifact = !!(window.claude && typeof window.claude.use === 'function');
-import { $, $$, esc, uid, fmtMin, toast, modal, openSheet, closeSheet, saveFile, richText, attachPinch } from './ui.js';
+import { $, $$, esc, uid, fmtMin, toast, modal, openSheet, closeSheet, sheetTabs, saveFile, richText, attachPinch } from './ui.js';
 import * as ai from './ai.js';
 import { notes } from './notes.js';
 import { study } from './study.js';
@@ -24,7 +24,12 @@ const THEMES = [
   { key: 'sepia', name: 'Sépia', bg: '#f3ead8', ink: '#3f3122' },
   { key: 'dark', name: 'Escuro', bg: '#121316', ink: '#e7e5e0' },
   { key: 'night', name: 'Noite', bg: '#17120c', ink: '#d8bf98' },
+  { key: 'contrast', name: 'Contraste', bg: '#000000', ink: '#ffffff' },
+  { key: 'sepiadark', name: 'Sépia forte', bg: '#e9dcc0', ink: '#22170c' },
+  { key: 'dusk', name: 'Crepúsculo', bg: '#262a33', ink: '#dcd3c4' },
+  { key: 'matrix', name: 'Matrix', bg: '#020a04', ink: '#3ce36a' },
 ];
+const DARK_THEMES = new Set(['dark', 'night', 'contrast', 'dusk', 'matrix']);
 const FONTS = [
   { key: 'Literata', css: '"Literata",Georgia,serif' },
   { key: 'Lora', css: '"Lora",Georgia,serif' },
@@ -32,8 +37,15 @@ const FONTS = [
   { key: 'Georgia', css: 'Georgia,"Times New Roman",serif' },
   { key: 'Atkinson', css: '"Atkinson Hyperlegible",Verdana,sans-serif' },
   { key: 'Inter', css: '"Inter",system-ui,sans-serif' },
+  { key: 'Merriweather', css: '"Merriweather",Georgia,serif' },
+  { key: 'Noto Serif', css: '"Noto Serif",Georgia,serif' },
+  { key: 'Roboto', css: '"Roboto",system-ui,sans-serif' },
+  { key: 'Comfortaa', css: '"Comfortaa",system-ui,sans-serif' },
+  { key: 'Alice', css: '"Alice",Georgia,serif' },
 ];
-const DEF = { theme: null, fs: 20, font: 'Literata', lh: 1.7, mw: 36, align: 'left', dim: 0, engine: null, voices: {}, rate: 1, sort: 'recent', zoom: 1 };
+const DEF = { theme: null, fs: 20, font: 'Literata', lh: 1.7, mw: 36, align: 'left', dim: 0, engine: null, voices: {}, rate: 1, sort: 'recent', zoom: 1,
+  fw: 400, ps: 0.9, indent: false, hyph: true, twoUp: false, margins: true, libView: 'grid',
+  openLast: false, autoFull: false, edgeBright: true, cornerTheme: true, cornerMark: true };
 const S = () => ({ ...DEF, ...store.settings });
 /** Brilho do conteúdo: 0,4 a 1,6 (1 = normal). Converte o ajuste antigo "dim". */
 function brightness() { const s = store.settings; const b = s.bright != null ? +s.bright : 1 - (+s.dim || 0); return Math.max(0.4, Math.min(1.6, b || 1)); }
@@ -51,6 +63,18 @@ function applyLook() {
   root.style.setProperty('--mw', s.mw + 'em');
   root.style.setProperty('--align', s.align);
   root.style.setProperty('--read-font', (FONTS.find((f) => f.key === s.font) || FONTS[0]).css);
+  root.style.setProperty('--fw', s.fw);
+  root.style.setProperty('--ps', s.ps + 'em');
+  root.classList.toggle('indent', !!s.indent);
+  root.classList.toggle('no-hyph', s.hyph === false);
+  root.classList.toggle('two-up', !!s.twoUp);
+  root.classList.toggle('no-margins', s.margins === false);
+  $('#fwRange').value = s.fw; $('#fwOut').textContent = ({ 300: 'fina', 400: 'normal', 500: 'média', 600: 'forte', 700: 'negrito' })[s.fw] || s.fw;
+  $('#psRange').value = s.ps; $('#psOut').textContent = s.ps ? s.ps.toFixed(1).replace('.', ',') + ' linha' : 'sem espaço';
+  $('#indentChk').checked = !!s.indent; $('#hyphChk').checked = s.hyph !== false; $('#twoUpChk').checked = !!s.twoUp; $('#marginsChk').checked = s.margins !== false;
+  $('#lhOut').textContent = Math.round(s.lh / 1.7 * 100) + '%';
+  if (typeof markDict === 'function') markDict();
+  for (const [id, k] of [['#optOpenLast', 'openLast'], ['#optAutoFull', 'autoFull'], ['#optEdgeBright', 'edgeBright'], ['#optCornerTheme', 'cornerTheme'], ['#optCornerMark', 'cornerMark']]) $(id).checked = !!s[k];
   // brilho: abaixo de 100% escurece por cima; acima de 100% clareia o conteúdo (texto, fundo e imagens)
   const br = brightness();
   $('#dimLayer').style.opacity = br < 1 ? String(Math.round((1 - br) * 100) / 100) : '0';
@@ -63,20 +87,21 @@ function applyLook() {
   const fl = s.flow || 'swipe';
   $$('#flowSeg [data-flow]').forEach((b) => b.classList.toggle('active', b.dataset.flow === fl));
   $('#flowHint').textContent = { arrows: 'Use as setas, os botões ou o teclado.', swipe: 'Arraste a página para os lados (dedo ou mouse), como num Kindle.', scroll: 'Role para baixo: as páginas vêm uma depois da outra.' }[fl];
-  $('#alLeft').classList.toggle('active', s.align === 'left'); $('#alJust').classList.toggle('active', s.align === 'justify');
+  $$('#alignSeg [data-align]').forEach((b) => b.classList.toggle('active', b.dataset.align === s.align));
   for (const id of ['#themePick', '#themePick2']) {
     $(id).innerHTML = THEMES.map((x) => `<button data-theme-key="${x.key}" class="${x.key === theme ? 'active' : ''}"><span class="sw" style="background:${x.bg};color:${x.ink}">Aa</span>${x.name}</button>`).join('');
   }
   $('#fontPick').innerHTML = FONTS.map((f) => `<button data-font="${esc(f.key)}" style="font-family:${esc(f.css)}" class="${f.key === s.font ? 'active' : ''}">${esc(f.key)}</button>`).join('');
 }
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-theme-key]'); if (t) { store.saveSettings({ theme: t.dataset.themeKey }); applyLook(); }
+  const t = e.target.closest('[data-theme-key]'); if (t) { const k = t.dataset.themeKey; store.saveSettings({ theme: k, [DARK_THEMES.has(k) ? 'lastDark' : 'lastLight']: k }); applyLook(); }
   const f = e.target.closest('[data-font]'); if (f) { store.saveSettings({ font: f.dataset.font }); applyLook(); }
 });
 
 /* ---------------- rotas ---------------- */
 let curView = null;
 function route() {
+  if (kid.on && kid.bookId && location.hash !== '#livro-' + kid.bookId) { location.replace('#livro-' + kid.bookId); return; }
   const h = (location.hash || '#biblioteca').slice(1);
   const isBook = h.startsWith('livro-'), isComic = h.startsWith('hq-');
   if (isBook && store.books.get(h.slice(6))?.kind === 'comic') { location.replace('#hq-' + h.slice(6)); return; }
@@ -104,6 +129,14 @@ window.addEventListener('hashchange', route);
 
 /* ---------------- biblioteca ---------------- */
 let filter = 'all', query = '';
+let org = null; // {type:'col'|'author'|'format', value, label}
+const fmtName = (b) => (b.format === 'pdf' ? 'PDF' : b.format === 'images' ? (b.srcType || 'cbz').toUpperCase() : (b.srcType || 'texto').toUpperCase());
+function orgMatch(b) {
+  if (org.type === 'col') return (b.cols || []).includes(org.value);
+  if (org.type === 'author') return (b.author || 'Sem autor') === org.value;
+  if (org.type === 'format') return fmtName(b) === org.value;
+  return true;
+}
 const pct = (b) => { if (b.finished) return 100; const pg = b.progress?.page || 1; if (!b.pages || (pg <= 1 && !b.progress?.para)) return 0; return Math.min(100, Math.round(pg / b.pages * 100)); };
 const coverColor = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return `linear-gradient(160deg,hsl(${h} 35% 38%),hsl(${(h + 30) % 360} 40% 24%))`; };
 function coverHtml(b) {
@@ -115,12 +148,22 @@ function bookStatus(b) { return b.finished ? 'done' : (b.progress && (b.progress
 function renderLibrary() {
   const s = S();
   $('#sortSel').value = s.sort;
-  const all = [...store.books.values()].filter((b) => b.kind !== 'comic');
-  let list = all.filter((b) => {
+  const every = [...store.books.values()].filter((b) => b.kind !== 'comic');
+  const trashed = every.filter((b) => b.trashedAt);
+  const all = every.filter((b) => !b.trashedAt);
+  $('#trashChip').hidden = !trashed.length && filter !== 'trash';
+  $('#trashChip').textContent = `Lixeira · ${trashed.length}`;
+  $('#orgChip').hidden = !org; if (org) $('#orgChip').textContent = org.label;
+  $('#viewBtn').innerHTML = s.libView === 'list' ? '<svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M4 5h16v2H4zm0 6h16v2H4zm0 6h16v2H4z"/></svg>';
+  $('#viewBtn').setAttribute('aria-label', s.libView === 'list' ? 'Ver em grade' : 'Ver em lista');
+  $('#bookGrid').classList.toggle('list', s.libView === 'list');
+  let list = (filter === 'trash' ? trashed : all).filter((b) => {
     if (query && !((b.title || '') + ' ' + (b.author || '')).toLowerCase().includes(query)) return false;
+    if (org && !orgMatch(b)) return false;
+    if (filter === 'trash' || filter === 'all') return true;
     if (filter === 'fav') return b.fav;
-    if (filter !== 'all') return bookStatus(b) === filter;
-    return true;
+    if (filter === 'toread') return b.toRead && !b.finished;
+    return bookStatus(b) === filter;
   });
   const by = {
     recent: (a, b) => (b.lastOpenedAt || b.addedAt || 0) - (a.lastOpenedAt || a.addedAt || 0),
@@ -128,6 +171,9 @@ function renderLibrary() {
     title: (a, b) => (a.title || '').localeCompare(b.title || '', 'pt'),
     progress: (a, b) => pct(b) - pct(a),
     pages: (a, b) => (b.pages || 0) - (a.pages || 0),
+    author: (a, b) => (a.author || '~').localeCompare(b.author || '~', 'pt') || (a.title || '').localeCompare(b.title || '', 'pt'),
+    format: (a, b) => fmtName(a).localeCompare(fmtName(b)) || (a.title || '').localeCompare(b.title || '', 'pt'),
+    size: (a, b) => (b.size || 0) - (a.size || 0),
   }[s.sort] || (() => 0);
   list.sort(by);
   const totalPages = all.reduce((n, b) => n + (b.pages || 0), 0);
@@ -139,7 +185,7 @@ function renderLibrary() {
   // continuar de onde parou
   const cont = all.filter((b) => !b.finished && b.lastOpenedAt).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
   const cc = $('#continueCard');
-  if (cont && !query && filter === 'all') {
+  if (cont && !query && filter === 'all' && !org) {
     const playingThis = reader.book && reader.book.id === cont.id && (player.state === 'playing' || player.state === 'loading');
     cc.innerHTML = `<div class="continue glass-sheet">
       <div class="cv">${coverHtml(cont)}</div>
@@ -162,13 +208,19 @@ function renderLibrary() {
       ${b.fav ? '<svg class="fav" viewBox="0 0 24 24"><path d="m12 17.3-6.2 3.7 1.6-7L2 9.2l7.1-.6L12 2l2.9 6.6 7.1.6-5.4 4.8 1.6 7z"/></svg>' : ''}
       <div class="t">${esc(b.title)}</div>
       <div class="meter"><i style="width:${st === 'done' ? 100 : pct(b)}%"></i></div>
-      <div class="m"><span>${esc(b.author || '')}</span><span>${b.pages} pág.</span></div>
+      <div class="m"><span>${esc(b.author || '')}</span><span>${b.trashedAt ? 'na lixeira' : b.pages + ' pág.'}${b.toRead && !b.finished && !b.trashedAt ? ' · quero ler' : ''}</span></div>
+      <button class="lmore icon-btn glass" data-menu="${esc(b.id)}" aria-label="Opções"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
     </div>`;
-  }).join('') || (all.length ? '<p class="muted">Nenhum livro corresponde ao filtro.</p>' : '');
+  }).join('') || (filter === 'trash' ? '<p class="muted">A lixeira está vazia.</p>' : all.length ? '<p class="muted">Nenhum livro corresponde ao filtro.</p>' : '');
 }
 
 $('#search').addEventListener('input', (e) => { query = e.target.value.trim().toLowerCase(); renderLibrary(); });
-$('#filterChips').addEventListener('click', (e) => { const c = e.target.closest('[data-filter]'); if (!c) return; filter = c.dataset.filter; $$('.chip').forEach((x) => x.classList.toggle('active', x === c)); renderLibrary(); });
+$('#filterChips').addEventListener('click', (e) => {
+  if (e.target.closest('#orgChip')) { org = null; renderLibrary(); return; }
+  if (e.target.closest('[data-org]')) { organizePanel(); return; }
+  const c = e.target.closest('[data-filter]'); if (!c) return; filter = c.dataset.filter; $$('#filterChips [data-filter]').forEach((x) => x.classList.toggle('active', x === c)); renderLibrary();
+});
+$('#viewBtn').onclick = () => { store.saveSettings({ libView: S().libView === 'list' ? 'grid' : 'list' }); renderLibrary(); };
 $('#sortSel').addEventListener('change', (e) => { store.saveSettings({ sort: e.target.value }); renderLibrary(); });
 $('#view-biblioteca').addEventListener('click', async (e) => {
   const m = e.target.closest('[data-menu]');
@@ -184,6 +236,12 @@ $('#bookGrid').addEventListener('keydown', (e) => { const b = e.target.closest('
 
 async function bookMenu(id) {
   const b = store.books.get(id); if (!b) return;
+  if (b.trashedAt) {
+    const t = await modal({ title: b.title, html: '<p class="muted">Este livro está na lixeira. Ele é apagado de vez 30 dias depois de ir para lá.</p>', actions: [{ label: 'Fechar', value: null }, { label: 'Excluir de vez', value: 'del', danger: true }, { label: 'Restaurar', value: 'back', primary: true }] });
+    if (t === 'back') { delete b.trashedAt; await store.saveBook(b); toast('Livro restaurado'); }
+    if (t === 'del') { await store.deleteBook(id); toast('Livro excluído'); }
+    renderLibrary(); return;
+  }
   const v = await modal({
     title: b.title,
     html: `<p class="muted" style="margin-top:-6px">${b.pages} páginas · ${(b.size / 1048576).toFixed(1)} MB · ${b.assetId ? 'salvo na nuvem' : 'salvo neste aparelho'}</p>
@@ -194,14 +252,24 @@ async function bookMenu(id) {
         <button class="btn glass" data-v="sample">Amostra: 1º capítulo</button>
         <button class="btn glass" data-v="notes">Anotações (PDF / Markdown)</button>
         <button class="btn glass" data-v="fav">${b.fav ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}</button>
+        <button class="btn glass" data-v="toread">${b.toRead ? 'Tirar de “Quero ler”' : 'Adicionar em “Quero ler”'}</button>
+        <button class="btn glass" data-v="col">Adicionar a uma coleção${(b.cols || []).length ? ' · ' + b.cols.length : ''}</button>
+        <button class="btn glass" data-v="about">Sobre o documento</button>
+        <button class="btn glass" data-v="comment">${b.comment ? 'Meu comentário ✓' : 'Meu comentário'}</button>
+        <button class="btn glass" data-v="sharefile">Compartilhar o arquivo</button>
         <button class="btn glass" data-v="done">${b.finished ? 'Marcar como não concluído' : 'Marcar como concluído'}</button>
         <button class="btn glass" data-v="reset">Recomeçar do início</button>
-        <button class="btn glass danger" data-v="del">Excluir da biblioteca</button>
+        <button class="btn glass danger" data-v="del">Mover para a lixeira</button>
       </div>`,
     actions: [{ label: 'Fechar', value: null }],
   });
   if (v === 'open') location.hash = '#livro-' + id;
   if (v === 'fav') { b.fav = !b.fav; await store.saveBook(b); }
+  if (v === 'toread') { b.toRead = !b.toRead; await store.saveBook(b); toast(b.toRead ? 'Adicionado em “Quero ler”' : 'Tirado de “Quero ler”'); }
+  if (v === 'col') await pickCollections(b);
+  if (v === 'about') await aboutBook(b);
+  if (v === 'comment') await editComment(b);
+  if (v === 'sharefile') await shareBookFile(b);
   if (v === 'done') { b.finished = !b.finished; b.finishedAt = b.finished ? Date.now() : null; await store.saveBook(b); if (b.finished) rateBook(b); }
   if (v === 'rate') await rateBook(b);
   if (v === 'sample') openSample(b.id, 'read');
@@ -211,10 +279,7 @@ async function bookMenu(id) {
     const r = await modal({ title: 'Editar livro', html: `<label for="edT">Título</label><input type="text" id="edT" value="${esc(b.title)}"><label for="edA">Autor</label><input type="text" id="edA" value="${esc(b.author || '')}"><label for="edG">Gênero</label><select id="edG" class="glass select" style="width:100%"><option value="">Sem gênero</option>${GENRES.map((g) => `<option ${g === b.genre ? 'selected' : ''}>${g}</option>`).join('')}</select>`, actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', primary: true }] });
     if (r === 'ok') { b.title = $('#edT').value.trim() || b.title; b.author = $('#edA').value.trim(); b.genre = $('#edG').value || null; await store.saveBook(b); }
   }
-  if (v === 'del') {
-    const ok = await modal({ title: 'Excluir livro?', html: `<p>“${esc(b.title)}” sai da biblioteca${b.assetId ? ' e da nuvem' : ''}. As métricas já registradas continuam.</p>`, actions: [{ label: 'Cancelar', value: null }, { label: 'Excluir', value: 'ok', danger: true }] });
-    if (ok === 'ok') { if (reader.book?.id === id) { player.stop(); reader.book = null; } await store.deleteBook(id); toast('Livro excluído'); }
-  }
+  if (v === 'del') await trashBook(b);
   renderLibrary();
 }
 
@@ -283,6 +348,333 @@ async function importImageBook(f, onStage) {
     const cover = await comicCover(await arch.page(info.coverIndex || 0)).catch(() => null);
     return { kind: 'images', title: title.slice(0, 200), author: [info.writer, info.artist].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' e ').slice(0, 120), cover, pages: arch.n, sample: '', hasText: false, lang: 'pt', blob: st.blob };
   } finally { arch.destroy && arch.destroy(); }
+}
+
+
+/* ================= v10: organizar a biblioteca, lixeira e ferramentas do leitor ================= */
+const cols = () => S().collections || [];
+const liveBooks = () => [...store.books.values()].filter((b) => b.kind !== 'comic' && !b.trashedAt);
+const fmtSize = (n) => !n ? '—' : n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const fmtDate = (t) => t ? new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+
+/** Organizar: coleções, autores, formatos, anotações de todos os livros e o meu dicionário. */
+function organizePanel(tab = 'cols') {
+  const body = openSheet('Organizar', { wide: true });
+  const show = async (t) => {
+    const books = liveBooks();
+    const item = (type, value, label, n) => `<button class="org-item" data-ot="${type}" data-ov="${esc(value)}" data-ol="${esc(label)}"><span>${esc(value)}</span><small>${n}</small></button>`;
+    if (t === 'cols') {
+      const list = cols();
+      body.innerHTML = `<div class="org-row"><input type="text" id="newCol" placeholder="Nova coleção (ex.: Clássicos)" maxlength="40"><button class="btn glass primary" id="addCol">Criar</button></div>
+        <div class="org-list">${list.map((c) => `<div style="display:flex;gap:6px">${item('col', c.name, 'Coleção: ' + c.name, books.filter((b) => (b.cols || []).includes(c.id)).length).replace(`data-ov="${esc(c.name)}"`, `data-ov="${esc(c.id)}"`)}<button class="icon-btn glass" data-colmenu="${esc(c.id)}" aria-label="Renomear ou apagar"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button></div>`).join('') || '<p class="muted">Crie coleções para juntar livros do seu jeito. Depois use “Adicionar a uma coleção” no menu de cada livro.</p>'}</div>`;
+      $('#addCol').onclick = () => { const name = $('#newCol').value.trim(); if (!name) return; store.saveSettings({ collections: [...cols(), { id: uid(), name }] }); show('cols'); };
+      $('#newCol').onkeydown = (e) => { if (e.key === 'Enter') $('#addCol').click(); };
+    } else if (t === 'authors') {
+      const m = new Map(); for (const b of books) { const a = b.author || 'Sem autor'; m.set(a, (m.get(a) || 0) + 1); }
+      body.innerHTML = `<div class="org-list">${[...m].sort((a, b) => a[0].localeCompare(b[0], 'pt')).map(([a, n]) => item('author', a, 'Autor: ' + a, n)).join('') || '<p class="muted">Nenhum livro ainda.</p>'}</div>`;
+    } else if (t === 'formats') {
+      const m = new Map(); for (const b of books) { const f = fmtName(b); m.set(f, (m.get(f) || 0) + 1); }
+      body.innerHTML = `<div class="org-list">${[...m].sort((a, b) => b[1] - a[1]).map(([f, n]) => item('format', f, 'Formato: ' + f, n)).join('') || '<p class="muted">Nenhum livro ainda.</p>'}</div>`;
+    } else if (t === 'notes') {
+      body.innerHTML = '<p class="muted">Carregando…</p>';
+      const groups = [];
+      for (const b of books) { const items = (await store.getNotes(b.id)).filter((n) => !n.del); if (items.length) groups.push({ b, items: items.sort((x, y) => x.page - y.page || x.para - y.para) }); }
+      const LBL = { highlight: 'Destaque', note: 'Nota', quote: 'Citação', bookmark: 'Marcador' };
+      body.innerHTML = groups.length ? groups.map(({ b, items }) => `<h4 style="margin:14px 0 6px">${esc(b.title)} <small class="muted">· ${items.length}</small></h4><div class="find-res">${items.map((n) => `<button data-go="${esc(b.id)}" data-pg="${n.page}" data-pa="${n.para || 0}" data-ch="${n.chunk || 0}"><small>${LBL[n.type] || ''} · p. ${n.page}</small>${esc((n.text || '').slice(0, 220))}${n.note ? `<br><i>${esc(n.note.slice(0, 160))}</i>` : ''}</button>`).join('')}</div>`).join('') : '<p class="muted">Seus destaques, notas, citações e marcadores de todos os livros aparecem aqui.</p>';
+    } else if (t === 'dict') {
+      renderDictTab(body);
+    }
+  };
+  sheetTabs([['cols', 'Coleções'], ['authors', 'Autores'], ['formats', 'Formatos'], ['notes', 'Anotações'], ['dict', 'Meu dicionário']], tab, show);
+  body.onclick = async (e) => {
+    const it = e.target.closest('[data-ot]');
+    if (it) { org = { type: it.dataset.ot, value: it.dataset.ov, label: it.dataset.ol }; filter = 'all'; $$('#filterChips [data-filter]').forEach((x) => x.classList.toggle('active', x.dataset.filter === 'all')); closeSheet(); renderLibrary(); return; }
+    const cm = e.target.closest('[data-colmenu]');
+    if (cm) {
+      const c = cols().find((x) => x.id === cm.dataset.colmenu); if (!c) return;
+      const r = await modal({ title: 'Coleção', html: `<label for="colName">Nome</label><input type="text" id="colName" value="${esc(c.name)}" maxlength="40">`, actions: [{ label: 'Apagar coleção', value: 'del', danger: true }, { label: 'Salvar', value: 'ok', primary: true }] });
+      if (r === 'ok') store.saveSettings({ collections: cols().map((x) => x.id === c.id ? { ...x, name: $('#colName').value.trim() || x.name } : x) });
+      if (r === 'del') { store.saveSettings({ collections: cols().filter((x) => x.id !== c.id) }); for (const b of store.books.values()) if ((b.cols || []).includes(c.id)) { b.cols = b.cols.filter((x) => x !== c.id); store.saveBook(b); } if (org?.value === c.id) org = null; }
+      organizePanel('cols'); return;
+    }
+    const go = e.target.closest('[data-go]');
+    if (go) { closeSheet(); openAt(go.dataset.go, { page: +go.dataset.pg, para: +go.dataset.pa, chunk: +go.dataset.ch }); }
+  };
+  show(tab);
+}
+function openAt(id, pos) {
+  if (reader.book?.id === id && curView === 'leitor') { reader.goTo(pos); return; }
+  reader.pendingPos = { id, pos };
+  location.hash = '#livro-' + id;
+}
+async function pickCollections(b) {
+  const list = cols();
+  const r = await modal({ title: 'Coleções', html: `${list.length ? `<div class="menu-list">${list.map((c) => `<label class="engine" style="grid-template-columns:auto 1fr"><input type="checkbox" data-col="${esc(c.id)}" ${(b.cols || []).includes(c.id) ? 'checked' : ''}><b>${esc(c.name)}</b></label>`).join('')}</div>` : ''}<label for="colNew">${list.length ? 'Ou crie outra' : 'Crie sua primeira coleção'}</label><input type="text" id="colNew" placeholder="Nome da coleção" maxlength="40">`, actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', primary: true }] });
+  if (r !== 'ok') return;
+  const chosen = [...document.querySelectorAll('#modalBody [data-col]')].filter((x) => x.checked).map((x) => x.dataset.col);
+  const nn = $('#colNew').value.trim();
+  if (nn) { const c = { id: uid(), name: nn }; store.saveSettings({ collections: [...cols(), c] }); chosen.push(c.id); }
+  b.cols = chosen; await store.saveBook(b);
+  toast(chosen.length ? 'Coleções atualizadas' : 'O livro não está em nenhuma coleção');
+  if (curView === 'biblioteca') renderLibrary();
+}
+async function trashBook(b) {
+  const ok = await modal({ title: 'Mover para a lixeira?', html: `<p>“${esc(b.title)}” sai da biblioteca. Você pode restaurar pela Lixeira em até 30 dias.</p>`, actions: [{ label: 'Cancelar', value: null }, { label: 'Mover', value: 'ok', danger: true }] });
+  if (ok !== 'ok') return;
+  if (reader.book?.id === b.id) { player.stop(); if (curView === 'leitor') location.hash = '#biblioteca'; }
+  b.trashedAt = Date.now(); await store.saveBook(b);
+  toast('Movido para a lixeira');
+  if (curView === 'biblioteca') renderLibrary();
+}
+function purgeTrash() {
+  const lim = Date.now() - 30 * 864e5;
+  for (const b of [...store.books.values()]) if (b.trashedAt && b.trashedAt < lim) store.deleteBook(b.id).catch(() => {});
+}
+async function aboutBook(b) {
+  const n = (await store.getNotes(b.id)).filter((x) => !x.del);
+  const mins = Math.round((store.stats?.books?.[b.id]?.ms || 0) / 60000);
+  const rows = [
+    ['Título', b.title], ['Autor', b.author || '—'], ['Formato', fmtName(b)], ['Tamanho', fmtSize(b.size)], ['Páginas', b.pages],
+    ['Idioma', { pt: 'Português', en: 'Inglês', es: 'Espanhol', fr: 'Francês', it: 'Italiano', de: 'Alemão' }[b.lang] || (b.lang || '—')],
+    ['Gênero', b.genre || '—'], ['Progresso', `${pct(b)}% · página ${b.progress?.page || 1}`],
+    ['Adicionado', fmtDate(b.addedAt)], ['Última leitura', fmtDate(b.lastOpenedAt)],
+    ['Anotações', n.length ? `${n.length}` : 'nenhuma'], ['Onde está', b.assetId ? 'Na nuvem e neste aparelho' : 'Só neste aparelho'],
+  ];
+  if (mins) rows.splice(8, 0, ['Tempo de leitura', fmtMin(mins)]);
+  if ((b.cols || []).length) rows.push(['Coleções', cols().filter((c) => b.cols.includes(c.id)).map((c) => c.name).join(', ') || '—']);
+  await modal({ title: 'Sobre o documento', html: `<table class="about-tbl">${rows.map(([k, v]) => `<tr><td>${k}</td><td>${esc(String(v))}</td></tr>`).join('')}</table>${b.comment ? `<p style="margin-top:12px"><b>Meu comentário</b><br>${esc(b.comment)}</p>` : ''}`, actions: [{ label: 'Fechar', value: null, primary: true }] });
+}
+async function editComment(b) {
+  const r = await modal({ title: 'Meu comentário', html: `<p class="muted" style="margin-top:-4px">O que você achou? Fica salvo só para você.</p><textarea id="cmTx" rows="6" maxlength="4000" placeholder="Escreva aqui…">${esc(b.comment || '')}</textarea>`, actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', primary: true }] });
+  if (r !== 'ok') return;
+  b.comment = $('#cmTx').value.trim(); await store.saveBook(b); toast(b.comment ? 'Comentário salvo' : 'Comentário apagado');
+}
+async function shareBookFile(b) {
+  let blob;
+  try { blob = await store.getFile(b); } catch (e) { blob = null; }
+  if (!blob) { toast('O arquivo deste livro não está neste aparelho.'); return; }
+  const safe = (b.title || 'livro').replace(/[\\/:*?"<>|]+/g, '').slice(0, 80);
+  let name, type;
+  if (b.format === 'pdf') { name = safe + '.pdf'; type = 'application/pdf'; }
+  else if (b.format === 'images') { name = safe + '.cbz'; type = 'application/vnd.comicbook+zip'; }
+  else { // livro convertido: compartilha o texto
+    const j = JSON.parse(await blob.text());
+    blob = new Blob([(j.title ? j.title + '\n' + (j.author ? j.author + '\n' : '') + '\n' : '') + j.blocks.map((x) => x.t).join('\n\n')], { type: 'text/plain' });
+    name = safe + '.txt'; type = 'text/plain';
+  }
+  const file = new File([blob], name, { type });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: b.title }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  await saveFile(name, blob, type);
+  toast(b.format === 'text' ? 'Baixei o texto do livro (.txt) para você compartilhar.' : 'Baixei o arquivo para você compartilhar.', 4500);
+}
+let rotLocked = false;
+async function toggleRotationLock() {
+  const o = screen.orientation;
+  if (rotLocked) { try { o.unlock(); } catch (e) {} rotLocked = false; $('#rotLbl').textContent = 'Travar a rotação'; toast('Rotação liberada'); return; }
+  if (!o || !o.lock) { toast('Este aparelho não deixa travar a rotação pelo navegador. Use o botão de rotação do celular.', 5000); return; }
+  try {
+    if (!document.fullscreenElement) await hud.fullscreen(true);
+    await o.lock(o.type.startsWith('landscape') ? 'landscape' : 'portrait');
+    rotLocked = true; $('#rotLbl').textContent = 'Liberar a rotação';
+    toast(o.type.startsWith('landscape') ? 'Rotação travada na horizontal' : 'Rotação travada na vertical');
+  } catch (e) { toast('Não deu para travar a rotação aqui (o iPhone e alguns navegadores não permitem). Use o botão de rotação do celular.', 5500); }
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && rotLocked) { rotLocked = false; $('#rotLbl').textContent = 'Travar a rotação'; } });
+
+/* ---------- sumário, marcadores e citações ---------- */
+async function tocPanel(tab = 'toc') {
+  if (!reader.doc) return;
+  const body = openSheet('Sumário e marcadores', { wide: true });
+  const show = async (t) => {
+    if (t === 'toc') {
+      const N = reader.doc.numPages;
+      if (Object.keys(reader.cache).length < N) {
+        body.innerHTML = '<p class="muted" id="tocWait">Lendo o sumário…</p>';
+        for (let p = 1; p <= N && reader.doc; p++) { if (!reader.cache[p]) await reader.getPage(p); if (p % 20 === 0 && $('#tocWait')) $('#tocWait').textContent = `Lendo o sumário… ${Math.round(p / N * 100)}%`; }
+      }
+      const list = await study.chapters();
+      const cur = reader.page || 1;
+      body.innerHTML = `<div class="org-list">${list.map((c) => `<button class="org-item ${cur >= c.start && cur <= c.end ? 'cur' : ''}" data-pg="${c.start}"><span>${esc(c.title)}</span><small>${c.start}</small></button>`).join('')}</div>`;
+      body.querySelector('.org-item.cur')?.scrollIntoView({ block: 'center' });
+    } else {
+      const type = t === 'marks' ? 'bookmark' : 'quote';
+      const items = notes.list(type).sort((a, b) => a.page - b.page || a.para - b.para);
+      body.innerHTML = items.length ? `<div class="find-res">${items.map((n) => `<div style="display:flex;gap:6px"><button style="flex:1" data-pg="${n.page}" data-pa="${n.para}" data-ch="${n.chunk}"><small>Página ${n.page}${n.voice ? ' · por voz' : ''}</small>${esc((n.text || '').slice(0, 220)) || '<i>(página de imagem)</i>'}${n.note ? `<br><i>${esc(n.note)}</i>` : ''}</button><button class="icon-btn glass" data-rm="${esc(n.id)}" aria-label="Apagar"><svg viewBox="0 0 24 24"><path d="M9 3h6l1 2h4v2H4V5h4zm-3 6h12l-1 12H7z"/></svg></button></div>`).join('')}</div>`
+        : `<p class="muted">${t === 'marks' ? 'Nenhum marcador ainda. Toque no botão de marcador do player' + (S().cornerMark ? ' ou no canto superior direito da página' : '') + '.' : 'Nenhuma citação ainda. Toque numa frase e escolha “Citação favorita”.'}</p>`;
+    }
+  };
+  sheetTabs([['toc', 'Sumário'], ['marks', 'Marcadores'], ['quotes', 'Citações']], tab, show);
+  body.onclick = async (e) => {
+    const rm = e.target.closest('[data-rm]');
+    if (rm) { await notes.remove(rm.dataset.rm); reader.rerender(); show($('#sheetTabs .active')?.dataset.tab || 'marks'); return; }
+    const b = e.target.closest('[data-pg]'); if (!b) return;
+    closeSheet(); reader.goTo({ page: +b.dataset.pg, para: +(b.dataset.pa || 0), chunk: +(b.dataset.ch || 0) });
+  };
+  show(tab);
+}
+
+/* ---------- buscar no livro ---------- */
+async function findPanel() {
+  if (!reader.doc) return;
+  if (reader.doc.imagesOnly || reader.book?.hasText === false) { toast('Este arquivo é feito de imagens: não há texto para buscar.'); return; }
+  const body = openSheet('Buscar no livro', { wide: true });
+  body.innerHTML = `<div class="org-row"><input type="search" id="findQ" placeholder="Palavra ou frase" autocomplete="off" enterkeyhint="search"><button class="btn glass primary" id="findGo">Buscar</button></div><div id="findOut" class="muted"></div>`;
+  const q0 = reader.lastFind || ''; $('#findQ').value = q0;
+  setTimeout(() => $('#findQ').focus(), 80);
+  let run = 0;
+  const norm = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const go = async () => {
+    const q = $('#findQ').value.trim(); if (q.length < 2) { $('#findOut').textContent = 'Digite pelo menos 2 letras.'; return; }
+    reader.lastFind = q;
+    const my = ++run, nq = norm(q), N = reader.doc.numPages, res = [];
+    $('#findOut').innerHTML = 'Buscando…';
+    for (let p = 1; p <= N && res.length < 300; p++) {
+      if (my !== run || !reader.doc) return;
+      const paras = reader.cache[p] || await reader.getPage(p);
+      paras.forEach((para, pi) => (para.c || [para.t]).forEach((ch, ci) => {
+        const i = norm(ch).indexOf(nq); if (i < 0 || res.length >= 300) return;
+        res.push({ p, pi, ci, html: esc(ch.slice(Math.max(0, i - 60), i)) + '<mark>' + esc(ch.slice(i, i + q.length)) + '</mark>' + esc(ch.slice(i + q.length, i + q.length + 90)), pre: i > 60 });
+      }));
+      if (p % 25 === 0) $('#findOut').textContent = `Buscando… página ${p} de ${N}`;
+    }
+    if (my !== run) return;
+    $('#findOut').innerHTML = res.length ? `<p>${res.length >= 300 ? 'Mais de 300' : res.length} ${res.length === 1 ? 'resultado' : 'resultados'}</p><div class="find-res">${res.map((r) => `<button data-pg="${r.p}" data-pa="${r.pi}" data-ch="${r.ci}"><small>Página ${r.p}</small>${r.pre ? '…' : ''}${r.html}…</button>`).join('')}</div>` : '<p>Nada encontrado.</p>';
+  };
+  $('#findGo').onclick = go;
+  $('#findQ').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+  body.onclick = (e) => { const b = e.target.closest('[data-pg]'); if (!b) return; closeSheet(); reader.goTo({ page: +b.dataset.pg, para: +b.dataset.pa, chunk: +b.dataset.ch }); };
+  if (q0) go();
+}
+
+/* ---------- gestos: cantos e borda ---------- */
+$('#rScroll').addEventListener('click', async (e) => {
+  if (curView !== 'leitor' || !reader.doc || kid.on) return;
+  const r = $('#rScroll').getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const top = y < (hud.hidden ? 90 : 150) && y > 0, left = x < 70, right = x > r.width - 70;
+  if (!top || !(left || right)) return;
+  if (left && S().cornerTheme) {
+    e.stopPropagation(); e.preventDefault();
+    const s = S(), curT = document.documentElement.dataset.readerTheme, toDark = !DARK_THEMES.has(curT);
+    const next = toDark ? (s.lastDark || 'dark') : (s.lastLight || 'light');
+    store.saveSettings({ theme: next, [toDark ? 'lastLight' : 'lastDark']: curT }); applyLook();
+    toast(`Tema ${THEMES.find((t) => t.key === next)?.name || ''}`, 1600);
+  } else if (right && S().cornerMark) {
+    e.stopPropagation(); e.preventDefault();
+    const n = reader.page || 1, have = notes.list('bookmark').filter((m) => m.page === n);
+    if (have.length) { for (const m of have) await notes.remove(m.id); toast('Marcador removido desta página', 1800); }
+    else {
+      const paras = await reader.getPage(n);
+      await notes.add({ type: 'bookmark', page: n, para: 0, chunk: 0, endPara: 0, endChunk: 0, text: (paras[0]?.c?.[0] || paras[0]?.t || '').trim().slice(0, 300), note: '' });
+      toast('Marcador salvo nesta página', 1800);
+    }
+    reader.rerender();
+  }
+}, true);
+{
+  let eb = null;
+  const rs = $('#rScroll');
+  rs.addEventListener('touchstart', (e) => {
+    eb = null;
+    if (!S().edgeBright || kid.on || e.touches.length !== 1) return;
+    const r = rs.getBoundingClientRect(), t = e.touches[0];
+    if (t.clientX - r.left < 26) eb = { y: t.clientY, x: t.clientX, b0: brightness(), on: false };
+  }, { passive: true });
+  rs.addEventListener('touchmove', (e) => {
+    if (!eb) return;
+    const t = e.touches[0], dy = t.clientY - eb.y, dx = t.clientX - eb.x;
+    if (!eb.on) { if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) * 1.5) eb.on = true; else if (Math.abs(dx) > 12) { eb = null; return; } else return; }
+    e.preventDefault(); e.stopPropagation();
+    const v = Math.max(0.4, Math.min(1.6, eb.b0 - dy / 260));
+    store.saveSettings({ bright: Math.round(v * 100) / 100 }); applyLook();
+    toast(`Brilho ${Math.round(v * 100)}%`, 900);
+  }, { passive: false });
+  rs.addEventListener('touchend', () => { if (eb && eb.on) reader.suppressClick = true, setTimeout(() => (reader.suppressClick = false), 350); eb = null; });
+}
+
+/* ---------- modo infantil ---------- */
+const kid = {
+  on: false, bookId: null,
+  async enter() {
+    if (!reader.book) return;
+    const r = await modal({ title: 'Modo infantil', html: '<p>A criança só consegue virar as páginas e ouvir o livro: os menus, os ajustes e a saída do livro ficam escondidos.</p><p>Para sair, <b>segure o cadeado</b> no canto de cima por 2 segundos.</p>', actions: [{ label: 'Cancelar', value: null }, { label: 'Ativar', value: 'ok', primary: true }] });
+    if (r !== 'ok') return;
+    this.set(true, reader.book.id);
+    toast('Modo infantil ativado. Segure o cadeado para sair.', 3500);
+  },
+  set(on, id) {
+    this.on = on; this.bookId = on ? id : null;
+    store.saveSettings({ kidMode: on ? id : null });
+    document.body.classList.toggle('kid-mode', on);
+    $('#kidLock').hidden = !on;
+    if (on) { $('#toolsMenu').hidden = true; $('#typePanel').hidden = true; hud.set(false); closeSheet(); }
+  },
+  restore() { const id = S().kidMode; if (id && store.books.get(id)) { this.set(true, id); if (location.hash !== '#livro-' + id) history.replaceState(null, '', '#livro-' + id); } },
+};
+{
+  const lock = $('#kidLock'); let t = 0;
+  const start = (e) => { e.preventDefault(); lock.classList.add('hold'); t = setTimeout(() => { lock.classList.remove('hold'); kid.set(false); toast('Modo infantil desativado'); }, 1700); };
+  const stop = () => { clearTimeout(t); lock.classList.remove('hold'); };
+  lock.addEventListener('pointerdown', start); lock.addEventListener('pointerup', stop); lock.addEventListener('pointerleave', stop); lock.addEventListener('pointercancel', stop);
+  lock.addEventListener('contextmenu', (e) => e.preventDefault());
+  document.addEventListener('keydown', (e) => { if (kid.on && curView === 'leitor' && ['Escape', 'h', 'H'].includes(e.key)) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+}
+
+/* ---------- duas páginas: só quando a página inteira cabe na tela (sem precisar rolar de volta) ---------- */
+function fitTwoUp(sec) {
+  if (!sec) return;
+  sec.classList.remove('cols2');
+  if (!S().twoUp || innerWidth < 760 || innerWidth <= innerHeight || sec.querySelector('.page-img') || sec.dataset.filled !== '1') return;
+  sec.classList.add('cols2');
+  const avail = innerHeight - (hud.hidden ? 110 : 300);
+  if (sec.getBoundingClientRect().height > avail) sec.classList.remove('cols2');
+}
+const fitAllTwoUp = () => document.querySelectorAll('#pageText .pg').forEach(fitTwoUp);
+window.addEventListener('resize', () => { clearTimeout(fitTwoUp.t); fitTwoUp.t = setTimeout(fitAllTwoUp, 200); });
+/* ---------- meu dicionário ---------- */
+const DICT_CATS = [['foreign', 'Palavras estrangeiras'], ['char', 'Personagens'], ['term', 'Termos e assuntos']];
+const dictList = () => S().dict || [];
+function renderDictTab(body) {
+  const list = dictList();
+  body.innerHTML = `<p class="muted" style="margin-top:0">Palavras que você salvou ao tocar no texto (botão “Meu dicionário”). Elas ficam sublinhadas nos livros para você lembrar.</p>
+    <div class="org-row"><input type="text" id="dictW" placeholder="Palavra" maxlength="60"><select id="dictC" class="glass select">${DICT_CATS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></div>
+    <div class="org-row"><input type="text" id="dictD" placeholder="Significado ou anotação" maxlength="300"><button class="btn glass primary" id="dictAdd">Adicionar</button></div>
+    ${DICT_CATS.map(([k, l]) => { const xs = list.filter((d) => d.cat === k).sort((a, b) => a.word.localeCompare(b.word, 'pt')); return xs.length ? `<h4 style="margin:14px 0 6px">${l} <small class="muted">· ${xs.length}</small></h4><div class="find-res">${xs.map((d) => `<div style="display:flex;gap:6px"><button style="flex:1;cursor:default"><b>${esc(d.word)}</b>${d.def ? ' — ' + esc(d.def) : ''}${d.book ? `<small>${esc(d.book)}</small>` : ''}</button><button class="icon-btn glass" data-dictrm="${esc(d.id)}" aria-label="Apagar"><svg viewBox="0 0 24 24"><path d="M9 3h6l1 2h4v2H4V5h4zm-3 6h12l-1 12H7z"/></svg></button></div>`).join('')}</div>` : ''; }).join('') || ''}`;
+  $('#dictAdd').onclick = () => { const w = $('#dictW').value.trim(); if (!w) return; saveDictWord({ word: w, cat: $('#dictC').value, def: $('#dictD').value.trim() }); renderDictTab(body); };
+  body.querySelectorAll('[data-dictrm]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); store.saveSettings({ dict: dictList().filter((d) => d.id !== b.dataset.dictrm) }); markDict(); renderDictTab(body); }));
+}
+function saveDictWord(d) {
+  const list = dictList().filter((x) => x.word.toLowerCase() !== d.word.toLowerCase());
+  list.push({ id: uid(), at: Date.now(), ...d });
+  store.saveSettings({ dict: list.slice(-2000) });
+  markDict();
+}
+notes.saveDict = async (word, def) => {
+  const r = await modal({ title: 'Salvar no meu dicionário', html: `<label for="sdW">Palavra</label><input type="text" id="sdW" value="${esc(word)}" maxlength="60"><label for="sdC">Tipo</label><select id="sdC" class="glass select" style="width:100%">${DICT_CATS.map(([k, l]) => `<option value="${k}" ${k === (reader.book?.lang && reader.book.lang !== 'pt' ? 'foreign' : 'term') ? 'selected' : ''}>${l}</option>`).join('')}</select><label for="sdD">Significado ou anotação</label><textarea id="sdD" rows="3" maxlength="300">${esc(def || '')}</textarea>`, actions: [{ label: 'Cancelar', value: null }, { label: 'Salvar', value: 'ok', primary: true }] });
+  if (r !== 'ok') return;
+  const w = $('#sdW').value.trim(); if (!w) return;
+  saveDictWord({ word: w, cat: $('#sdC').value, def: $('#sdD').value.trim(), book: reader.book?.title || '' });
+  toast('Salvo no seu dicionário');
+};
+let dictT = 0;
+function markDict() {
+  clearTimeout(dictT);
+  dictT = setTimeout(() => {
+    if (!window.CSS || !CSS.highlights || typeof Highlight === 'undefined') return;
+    const words = dictList().map((d) => d.word.toLowerCase()).filter((w) => w.length > 1);
+    if (!words.length || curView !== 'leitor') { CSS.highlights.delete('mydict'); return; }
+    const esc2 = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(^|[^\\p{L}])(${words.map(esc2).sort((a, b) => b.length - a.length).join('|')})(?=$|[^\\p{L}])`, 'giu');
+    const ranges = [];
+    const walker = document.createTreeWalker($('#pageText'), NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n && ranges.length < 3000; n = walker.nextNode()) {
+      if (!n.parentElement.closest('.s')) continue;
+      re.lastIndex = 0; let m;
+      while ((m = re.exec(n.data))) { const st = m.index + m[1].length; const rg = new Range(); rg.setStart(n, st); rg.setEnd(n, st + m[2].length); ranges.push(rg); }
+    }
+    CSS.highlights.set('mydict', new Highlight(...ranges));
+  }, 120);
 }
 
 /* ---------------- quadrinhos ---------------- */
@@ -362,6 +754,8 @@ const reader = {
     this.allowAhead = false;
     await this.show(player.pos.page);
     this.goTo(player.pos, true);
+    if (this.pendingPos && this.pendingPos.id === b.id) { const pp = this.pendingPos.pos; this.pendingPos = null; setTimeout(() => this.goTo(pp), 60); }
+    if (S().autoFull && !document.fullscreenElement) hud.fullscreen(true);
     this.updateMeta();
     if (S().ambientAuto && b.genre && GENRE_SCENE[b.genre] && ambient.scene) ambient.play(GENRE_SCENE[b.genre]);
     player.setMeta({ title: b.title, author: b.author, cover: b.cover, page: player.pos.page });
@@ -438,6 +832,7 @@ const reader = {
     if (n !== this.page) this.countPage();
     this.page = n; this.pageShownAt = Date.now();
     this.updatePageUI(n, noText);
+    clearTimeout(this.metaT); this.metaT = setTimeout(() => this.updateMeta(), 250);
     if ((player.state === 'idle' || player.state === 'paused') && player.pos.page !== n) player.pos = { page: n, para: 0, chunk: 0 };
     clearTimeout(this.progT); this.progT = setTimeout(() => this.saveProgress(), 600);
     if (n === this.doc.numPages && this.book && !this.book.finished && !this.sampleEnd) { this.book.finished = true; this.book.finishedAt = Date.now(); store.saveBook(this.book, { soon: true }); }
@@ -458,6 +853,7 @@ const reader = {
     else html += paras.map((p, i) => `<p class="${p.h ? 'h' : ''}">${p.c.map((c, j) => `<span class="s" data-k="${i}.${j}">${esc(c)}</span>`).join('')}</p>`).join('');
     sec.innerHTML = html;
     sec.dataset.filled = '1'; sec.dataset.notext = noText ? '1' : ''; delete sec.dataset.filling;
+    markDict(); fitTwoUp(sec);
     sec.classList.remove('ph');
     if (asImage) {
       const box = $('#pageText');
@@ -604,8 +1000,22 @@ const reader = {
     this.book.furthest = Math.max(this.book.furthest || 1, p.page || 1);
     store.saveBook(this.book, { soon: true });
   },
+  /** Capítulo atual para a barra de cima ("Cap. · pág. 4 de 16"). */
+  async chapInfo(n) {
+    if (!this.doc || !this.book) return null;
+    const have = Object.keys(this.cache).length;
+    if (!this._chaps || this._chapsN !== have || this._chapsBook !== this.book.id) { this._chaps = await study.chapters(); this._chapsN = have; this._chapsBook = this.book.id; }
+    const list = this._chaps || [];
+    if (list.length < 2 || /^Páginas \d/.test(list[0].title)) return null;
+    const c = list.find((x) => n >= x.start && n <= x.end); if (!c) return null;
+    return { title: c.title, at: n - c.start + 1, of: c.end - c.start + 1 };
+  },
   updateMeta() {
     const b = this.book; if (!b || !this.doc) return;
+    this.chapInfo(this.page || 1).then((c) => {
+      if (!c || this.book !== b) return;
+      $('#rMeta').textContent = [b.author, `${c.title.length > 38 ? c.title.slice(0, 36) + '…' : c.title} · pág. ${c.at} de ${c.of}`].filter(Boolean).join(' · ');
+    }).catch(() => {});
     $('#rMeta').textContent = [b.author, `${this.doc.numPages} ${this.doc.numPages === 1 ? 'página' : 'páginas'}`, b.format === 'text' && b.srcType ? b.srcType.toUpperCase() : ''].filter(Boolean).join(' · ');
   },
   countPage() {
@@ -666,8 +1076,13 @@ wake.onChange((m) => {
   const hs = document.getElementById('hqAwakeState'); if (hs) hs.textContent = t;
 });
 $('#flowSeg').onclick = (e) => { const b = e.target.closest('[data-flow]'); if (b) reader.setFlow(b.dataset.flow); };
-$('#alLeft').onclick = () => { store.saveSettings({ align: 'left' }); applyLook(); };
-$('#alJust').onclick = () => { store.saveSettings({ align: 'justify' }); applyLook(); };
+$('#alignSeg').onclick = (e) => { const b = e.target.closest('[data-align]'); if (!b) return; store.saveSettings({ align: b.dataset.align }); applyLook(); };
+$('#fwRange').oninput = (e) => { store.saveSettings({ fw: +e.target.value }); applyLook(); };
+$('#psRange').oninput = (e) => { store.saveSettings({ ps: Math.round(+e.target.value * 10) / 10 }); applyLook(); };
+for (const [id, k] of [['#indentChk', 'indent'], ['#hyphChk', 'hyph'], ['#twoUpChk', 'twoUp'], ['#marginsChk', 'margins'],
+  ['#optOpenLast', 'openLast'], ['#optAutoFull', 'autoFull'], ['#optEdgeBright', 'edgeBright'], ['#optCornerTheme', 'cornerTheme'], ['#optCornerMark', 'cornerMark']]) {
+  $(id).addEventListener('change', (e) => { store.saveSettings({ [k]: e.target.checked }); applyLook(); if (['twoUp', 'margins'].includes(k) && curView === 'leitor') fitAllTwoUp(); });
+}
 
 $('#pageText').addEventListener('click', (e) => {
   if (e.target.closest('#sampleExit')) { reader.sampleEnd = null; player.setSleep(null); reader.rerender(); return; }
@@ -916,6 +1331,7 @@ const hud = {
     if (hide === this.hidden) return;
     document.body.classList.toggle('hud-off', hide);
     if (hide) { closeMenus(); $('#typePanel').hidden = true; $('#toolsMenu').hidden = true; this.page(); }
+    setTimeout(() => { try { fitAllTwoUp(); } catch (e) {} }, 320);
     $('#fullToolLbl').textContent = document.fullscreenElement ? 'Sair da tela cheia' : 'Tela cheia';
   },
   toggle() { if (curView === 'leitor' && reader.doc) this.set(!this.hidden); },
@@ -925,7 +1341,7 @@ const hud = {
     $('#hudPg').textContent = `${n} / ${N}` + (left ? ` · faltam ${left}` : '');
   },
   /** Tela cheia + controles escondidos. Onde o navegador não deixa (iPhone), só esconde os controles. */
-  async fullscreen() {
+  async fullscreen(quiet) {
     if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch (e) {} this.set(false); return; }
     const el = document.documentElement;
     const req = el.requestFullscreen || el.webkitRequestFullscreen;
@@ -933,7 +1349,7 @@ const hud = {
     if (req) { try { await req.call(el, { navigationUI: 'hide' }); ok = true; } catch (e) { ok = false; } }
     this.set(true);
     if (!ok) toast('Este navegador não permite tela cheia aqui: escondi os controles. Toque numa área sem texto para mostrá-los de novo.', 5000);
-    else toast('Toque numa área sem texto para mostrar os controles.', 2600);
+    else if (!quiet) toast('Toque numa área sem texto para mostrar os controles.', 2600);
   },
   reset() { clearTimeout(this.tapT); this.set(false); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); },
 };
@@ -1303,6 +1719,14 @@ $('#toolsMenu').onclick = (e) => {
   if (t === 'ambient') ambientPanel();
   if (t === 'focus') focus.on ? focus.exit() : focus.enter();
   if (t === 'full') hud.fullscreen();
+  if (t === 'toc') tocPanel();
+  if (t === 'find') findPanel();
+  if (t === 'about' && reader.book) aboutBook(reader.book);
+  if (t === 'comment' && reader.book) editComment(reader.book);
+  if (t === 'sharefile' && reader.book) shareBookFile(reader.book);
+  if (t === 'rotate') toggleRotationLock();
+  if (t === 'kid') kid.enter();
+  if (t === 'trash' && reader.book) trashBook(reader.book);
   if (t === 'mode') reader.setMode(reader.mode === 'text' ? 'pdf' : 'text');
 };
 $('#sheetClose').onclick = () => closeSheet();
@@ -1391,6 +1815,13 @@ store.onChange = (what) => {
   syncVoicePrefs();
   notes.ctx = { reader, player };
   study.ctx = { reader, notes, speakText };
+  notes.onDictSave = () => markDict();
+  purgeTrash();
+  kid.restore();
+  if (!location.hash && S().openLast) {
+    const last = [...store.books.values()].filter((b) => b.kind !== 'comic' && !b.trashedAt && b.lastOpenedAt).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
+    if (last) history.replaceState(null, '', '#livro-' + last.id);
+  }
   route();
   store._booting = false;
   ai.initAI().then(() => { if (curView === 'descobrir') renderDiscover(); });
