@@ -185,6 +185,7 @@ export const store = {
 
   async putFile(b, blob) {
     await local.put('files', b.id, blob);
+    if (b.format === 'images') return 'local:images'; // CBR/CBZ como livro: fica neste aparelho
     if (cloud && cloud.assets && blob.size <= 20 * 1024 * 1024) {
       try {
         const r = await cloud.assets.upload(blob, { type: blob.type === 'application/json' ? 'application/json' : 'application/pdf' });

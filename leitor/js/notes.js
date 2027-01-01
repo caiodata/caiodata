@@ -1,5 +1,5 @@
 /* Anotações: destaques, notas, citações favoritas e marcadores — com o menu ao tocar no texto,
-   dicionário/tradução, painel de anotações e exportação (Notion, PDF, Markdown). */
+   dicionário/tradução, painel de anotações e exportação (PDF e Markdown). */
 import { store } from './store.js';
 import { $, $$, esc, uid, toast, modal, openSheet, sheetTabs, saveFile, loadScript, richText } from './ui.js';
 import * as ai from './ai.js';
@@ -154,7 +154,6 @@ export const notes = {
     const items = this.list(tab);
     body.innerHTML = `
       <div class="exp-row">
-        <button class="btn glass sm" data-ex="notion">Exportar para o Notion</button>
         <button class="btn glass sm" data-ex="pdf">Exportar PDF</button>
         <button class="btn glass sm" data-ex="md">Copiar (Markdown)</button>
       </div>
@@ -215,7 +214,6 @@ export const notes = {
     const md = this.markdown(groups);
     if (kind === 'md') { try { await navigator.clipboard.writeText(md); toast('Anotações copiadas em Markdown'); } catch (e) { toast('Não foi possível copiar'); } return; }
     if (kind === 'pdf') return exportPdf(title, groups);
-    if (kind === 'notion') return exportNotion(title, md);
   },
 };
 
@@ -253,33 +251,6 @@ function fallbackLinks(p, lang) {
   const q = encodeURIComponent(p.word || p.text.slice(0, 400));
   const sl = lang === 'en' ? 'en' : lang === 'es' ? 'es' : 'pt', tl = sl === 'pt' ? 'en' : 'pt';
   return `<p><a href="https://${sl === 'pt' ? 'pt' : sl}.wiktionary.org/wiki/${encodeURIComponent(p.word || '')}" target="_blank" rel="noopener">Abrir no Wikcionário</a> · <a href="https://translate.google.com/?sl=${sl}&tl=${tl}&text=${q}" target="_blank" rel="noopener">Google Tradutor</a></p>`;
-}
-
-async function exportNotion(title, md) {
-  let mcp = null;
-  try { mcp = window.__inArtifact ? await window.claude.use('mcp') : null; } catch (e) {}
-  if (!mcp) {
-    try { await navigator.clipboard.writeText(md); } catch (e) {}
-    await modal({ title: 'Exportar para o Notion', html: '<p>A exportação direta funciona quando o app é aberto pelo Claude com o conector do Notion. Copiei suas anotações em Markdown: cole numa página do Notion e a formatação é mantida.</p>', actions: [{ label: 'Ok', value: 1, primary: true }] });
-    return;
-  }
-  toast('Enviando para o Notion…', 8000);
-  try {
-    const r = await mcp.callTool('Notion', 'notion-create-pages', { creation_mode: 'draft', pages: [{ properties: { title }, content: md.replace(/^# .*\n/, ''), icon: '📚' }] });
-    const pl = r.payload;
-    const url = JSON.stringify(pl || '').match(/https:\/\/(www\.)?notion\.so\/[^"\\\s]+/);
-    await modal({ title: 'Exportado para o Notion', html: `<p>Criei a página <b>${esc(title)}</b> como rascunho privado no seu Notion.</p>${url ? `<p><a href="${esc(url[0])}" target="_blank" rel="noopener">Abrir no Notion</a></p>` : ''}`, actions: [{ label: 'Ok', value: 1, primary: true }] });
-  } catch (e) {
-    const msg = {
-      server_not_connected: 'Conecte o Notion em claude.ai → Configurações → Conectores e tente de novo.',
-      needs_reauth: 'Reconecte o Notion em claude.ai → Configurações → Conectores.',
-      not_in_manifest: 'Você não liberou o Notion para este app. Libere no menu de permissões do artefato.',
-      approval_required: 'O Claude precisa da sua aprovação para criar a página no Notion.',
-      blocked_by_policy: 'Sua organização bloqueia essa ação do Notion.',
-    }[e.code] || 'O Notion não respondeu agora (a página pode ter sido criada mesmo assim — confira no Notion).';
-    try { await navigator.clipboard.writeText(md); } catch (x) {}
-    toast(msg + ' As anotações foram copiadas em Markdown.', 8000);
-  }
 }
 
 async function exportPdf(title, groups) {

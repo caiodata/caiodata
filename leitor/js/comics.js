@@ -241,6 +241,22 @@ async function coverFrom(blob) {
   return c.toDataURL('image/jpeg', 0.78);
 }
 
+/* ---- usado pelo leitor de livros (CBR/CBZ/CB7/CBT adicionados na Biblioteca) ---- */
+/** Devolve o arquivo pronto para guardar: RAR/7z viram CBZ; ZIP e TAR ficam como estão. */
+export async function comicArchiveToStored(blob, name, onStage) {
+  const kind = await blobKind(blob, name);
+  if (kind === 'rar' || kind === '7z') { onStage && onStage(); return { blob: await rarToZip(blob, kind), kind: 'zip' }; }
+  if (kind === 'zip' || kind === 'tar') return { blob: blob instanceof File ? new Blob([blob], { type: 'application/zip' }) : blob, kind };
+  throw new Error('Formato não reconhecido. Use CBR, CBZ, CB7 ou CBT.');
+}
+/** Abre um CBZ/CBT guardado como arquivo de páginas-imagem ({n, info, page(i) → Blob, destroy}). */
+export async function openImagePages(blob) {
+  const arch = await openArchiveBlob(blob, '');
+  if (!arch.n) throw new Error('Não há imagens de páginas neste arquivo.');
+  return arch;
+}
+export { coverFrom as comicCover };
+
 /* ======================= importação ======================= */
 /** Importa uma lista de arquivos de quadrinhos. Imagens soltas viram uma HQ só. Devolve quantas entraram. */
 export async function importComics(files, { onProgress } = {}) {

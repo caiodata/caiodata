@@ -1,7 +1,7 @@
 import { store, dayKey } from './store.js';
 import { chunkText, detectLang } from './pdftext.js';
 import { importFile, openBookFile, ACCEPT, FORMATS_LABEL } from './docs.js';
-import { importComics, renderShelf, bindShelf, viewer, bindViewer, isComicArchiveName, isImageName, resumeCloud } from './comics.js';
+import { importComics, renderShelf, bindShelf, viewer, bindViewer, isComicArchiveName, isImageName, resumeCloud, comicArchiveToStored, openImagePages, comicCover } from './comics.js';
 import { Player, PIPER_VOICES } from './player.js';
 
 window.__inArtifact = !!(window.claude && typeof window.claude.use === 'function');
@@ -156,7 +156,7 @@ function renderLibrary() {
     const st = bookStatus(b);
     return `<div class="book" data-id="${esc(b.id)}" tabindex="0" role="button" aria-label="${esc(b.title)}">
       <div class="cover">${coverHtml(b)}
-        ${st === 'done' ? '<span class="badge glass">Concluído</span>' : !b.hasText ? '<span class="badge glass">Sem texto</span>' : ''}
+        ${st === 'done' ? '<span class="badge glass">Concluído</span>' : b.format === 'images' ? '<span class="badge glass">HQ</span>' : !b.hasText ? '<span class="badge glass">Sem texto</span>' : ''}
         <button class="more icon-btn glass" data-menu="${esc(b.id)}" aria-label="Opções"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
       </div>
       ${b.fav ? '<svg class="fav" viewBox="0 0 24 24"><path d="m12 17.3-6.2 3.7 1.6-7L2 9.2l7.1-.6L12 2l2.9 6.6 7.1.6-5.4 4.8 1.6 7z"/></svg>' : ''}
@@ -192,7 +192,7 @@ async function bookMenu(id) {
         <button class="btn glass" data-v="edit">Editar título, autor e gênero</button>
         <button class="btn glass" data-v="rate">${b.rating ? 'Sua nota: ' + '★'.repeat(b.rating) : 'Avaliar livro'}</button>
         <button class="btn glass" data-v="sample">Amostra: 1º capítulo</button>
-        <button class="btn glass" data-v="notes">Anotações (Notion / PDF)</button>
+        <button class="btn glass" data-v="notes">Anotações (PDF / Markdown)</button>
         <button class="btn glass" data-v="fav">${b.fav ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}</button>
         <button class="btn glass" data-v="done">${b.finished ? 'Marcar como não concluído' : 'Marcar como concluído'}</button>
         <button class="btn glass" data-v="reset">Recomeçar do início</button>
@@ -228,8 +228,8 @@ window.addEventListener('drop', (e) => { if (curView !== 'biblioteca') return; e
 
 async function importFiles(files) {
   if (!files.length) return;
-  // quadrinhos (CBZ/CBR/CB7/CBT e imagens soltas) vão para a estante de HQs
-  const comicFiles = files.filter((f) => isComicArchiveName(f.name) || isImageName(f.name));
+  // imagens soltas vão para a estante de HQs; CBR/CBZ/CB7/CBT adicionados aqui abrem no leitor de livros
+  const comicFiles = files.filter((f) => isImageName(f.name));
   if (comicFiles.length) {
     files = files.filter((f) => !comicFiles.includes(f));
     const n = await runComicImport(comicFiles);
@@ -243,9 +243,9 @@ async function importFiles(files) {
     bar.style.width = '8%';
     try {
       bar.style.width = '25%';
-      const r = await importFile(f);
+      const r = isComicArchiveName(f.name) ? await importImageBook(f, () => { $('#ibTitle').textContent = `Convertendo ${f.name}…`; }) : await importFile(f);
       bar.style.width = '75%';
-      const b = { id: uid(), title: r.title, author: r.author, pages: r.pages, cover: r.cover, size: f.size, format: r.kind === 'pdf' ? 'pdf' : 'text', srcType: (f.name.match(/\.([a-z0-9]+)$/i) || [])[1]?.toLowerCase() || '', addedAt: Date.now(), lastOpenedAt: 0, progress: { page: 1, para: 0, chunk: 0, at: 0 }, hasText: r.hasText, lang: r.lang || detectLang(r.sample || ''), fav: false, finished: false };
+      const b = { id: uid(), title: r.title, author: r.author, pages: r.pages, cover: r.cover, size: f.size, format: r.kind === 'pdf' ? 'pdf' : r.kind === 'images' ? 'images' : 'text', srcType: (f.name.match(/\.([a-z0-9]+)$/i) || [])[1]?.toLowerCase() || '', addedAt: Date.now(), lastOpenedAt: 0, progress: { page: 1, para: 0, chunk: 0, at: 0 }, hasText: r.hasText, lang: r.lang || detectLang(r.sample || ''), fav: false, finished: false };
       await store.saveBook(b);
       const where = await store.putFile(b, r.blob);
       bar.style.width = '100%';
@@ -253,6 +253,7 @@ async function importFiles(files) {
       if (ai.aiAvailable() && b.hasText) ai.classify(b.title, b.author, sample).then((x) => { if (x && GENRES.includes(x.genre)) { b.genre = x.genre; store.saveBook(b); if (curView === 'biblioteca') renderLibrary(); } }).catch(() => {});
       added++;
       if (where === 'local:too_large') toast(`“${b.title}” tem mais de 20 MB: ficou salvo só neste aparelho.`, 5000);
+      else if (b.format === 'images') {}
       else if (!b.hasText) toast(`“${b.title}” parece ser digitalizado (sem texto). Dá para ver no modo Original, mas não ouvir.`, 6000);
     } catch (err) {
       if (err && err.comic) { // ZIP de imagens: é um quadrinho
@@ -269,6 +270,19 @@ async function importFiles(files) {
   box.hidden = true;
   if (added) toast((added === 1 ? 'Livro adicionado à biblioteca' : `${added} livros adicionados`) + (comicsAdded ? ` · ${comicsAdded === 1 ? '1 quadrinho' : comicsAdded + ' quadrinhos'} em Quadrinhos` : ''));
   else if (comicsAdded) toast(comicsAdded === 1 ? 'Quadrinho adicionado na estante de Quadrinhos' : `${comicsAdded} quadrinhos adicionados na estante de Quadrinhos`, 4500);
+}
+
+/** CBR/CBZ/CB7/CBT como livro: páginas-imagem no leitor de livros (zoom, tela cheia, modos de passar página). */
+async function importImageBook(f, onStage) {
+  const st = await comicArchiveToStored(f, f.name, onStage);
+  const arch = await openImagePages(st.blob);
+  try {
+    const info = arch.info || {};
+    const base = f.name.replace(/\.[a-z0-9]+$/i, '').replace(/[_]+/g, ' ').trim();
+    const title = info.title && info.series ? info.title : info.series ? info.series + (info.number ? ' #' + info.number : '') : base;
+    const cover = await comicCover(await arch.page(info.coverIndex || 0)).catch(() => null);
+    return { kind: 'images', title: title.slice(0, 200), author: [info.writer, info.artist].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' e ').slice(0, 120), cover, pages: arch.n, sample: '', hasText: false, lang: 'pt', blob: st.blob };
+  } finally { arch.destroy && arch.destroy(); }
 }
 
 /* ---------------- quadrinhos ---------------- */
@@ -326,7 +340,7 @@ const reader = {
       const blob = await store.getFile(b);
       if (!blob) throw new Error('O arquivo deste livro não está neste aparelho. Abra-o no aparelho onde foi adicionado' + (store.cloudOn ? '' : ' ou use a versão na nuvem') + '.');
       this.doc = await openBookFile(blob, b);
-      $('.reader-top .seg').hidden = this.doc.kind !== 'pdf';
+      $('.reader-top .seg').hidden = this.doc.kind !== 'pdf' || !!this.doc.imagesOnly;
       const saved = await store.getText(b.id);
       if (saved && saved.pages) this.cache = saved.pages;
     } catch (err) {
@@ -412,7 +426,7 @@ const reader = {
     const N = this.doc.numPages;
     this.noText = noText;
     $('#pgSlider').value = n;
-    $('#pgNow').innerHTML = pageLabel(n, N, noText);
+    $('#pgNow').innerHTML = pageLabel(n, N, noText && !this.doc.imagesOnly);
     const left = N - n;
     $('#pgLeft').textContent = left ? `${left} ${left === 1 ? 'página restante' : 'páginas restantes'}` : 'Última página';
     $('#pgLabel').textContent = `${n} / ${N}`;
@@ -435,11 +449,12 @@ const reader = {
     sec.dataset.filling = '1';
     const paras = await this.getPage(n);
     const noText = this.doc.kind === 'pdf' && (this.book?.hasText === false || !paras.length);
+    const badge = noText && !this.doc.imagesOnly; // livro de imagens (HQ): sem o aviso de "não é possível ler"
     const scroller = $('#rScroll'), top = scroller.getBoundingClientRect().top;
     const above = sec.getBoundingClientRect().top < top + 70, before = sec.offsetHeight;
-    let html = `<div class="pg-num">${pageLabel(n, 0, noText)}</div>`;
+    let html = `<div class="pg-num">${pageLabel(n, 0, badge)}</div>`;
     const asImage = this.doc.kind === 'pdf' && (this.mode === 'pdf' || noText);
-    if (asImage) html += `<div class="page-img"><canvas aria-label="Página ${n} original"></canvas></div>` + (noText && this.mode === 'text' ? '<p class="notext sm">Esta página é uma imagem (ou está em branco). A leitura em voz alta pula para a próxima página com texto.</p>' : '');
+    if (asImage) html += `<div class="page-img"><canvas aria-label="Página ${n} original"></canvas></div>` + (badge && this.mode === 'text' ? '<p class="notext sm">Esta página é uma imagem (ou está em branco). A leitura em voz alta pula para a próxima página com texto.</p>' : '');
     else html += paras.map((p, i) => `<p class="${p.h ? 'h' : ''}">${p.c.map((c, j) => `<span class="s" data-k="${i}.${j}">${esc(c)}</span>`).join('')}</p>`).join('');
     sec.innerHTML = html;
     sec.dataset.filled = '1'; sec.dataset.notext = noText ? '1' : ''; delete sec.dataset.filling;
@@ -1225,7 +1240,7 @@ async function rateBook(b) {
 
 /* ---------------- exportação de anotações ---------------- */
 async function exportMenu(ids) {
-  const v = await modal({ title: 'Exportar anotações', html: `<div class="menu-list"><button class="btn glass" data-v="notion">Notion (nova página)</button><button class="btn glass" data-v="pdf">PDF</button><button class="btn glass" data-v="md">Copiar em Markdown</button></div>`, actions: [{ label: 'Fechar', value: null }] });
+  const v = await modal({ title: 'Exportar anotações', html: `<div class="menu-list"><button class="btn glass" data-v="pdf">PDF</button><button class="btn glass" data-v="md">Copiar em Markdown</button></div>`, actions: [{ label: 'Fechar', value: null }] });
   if (v) notes.exportAs(v, ids);
 }
 

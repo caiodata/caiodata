@@ -2,8 +2,8 @@
    Formatos: EPUB, MOBI/AZW/AZW3/PRC (Kindle sem DRM), DOCX, ODT, FB2, RTF, HTML/XHTML, Markdown, TXT e qualquer arquivo de texto puro. */
 import { openPdf, readMeta, renderCover, renderPage, extractPage, detectLang } from './pdftext.js';
 
-export const ACCEPT = '.pdf,.epub,.mobi,.azw,.azw3,.prc,.docx,.odt,.fb2,.rtf,.html,.htm,.xhtml,.md,.markdown,.txt,.text,application/pdf,application/epub+zip,text/*';
-export const FORMATS_LABEL = 'PDF, EPUB, MOBI/AZW3, DOCX, ODT, FB2, RTF, HTML, Markdown e TXT';
+export const ACCEPT = '.pdf,.epub,.mobi,.azw,.azw3,.prc,.docx,.odt,.fb2,.rtf,.html,.htm,.xhtml,.md,.markdown,.txt,.text,.cbr,.cbz,.cb7,.cbt,application/pdf,application/epub+zip,text/*';
+export const FORMATS_LABEL = 'PDF, EPUB, MOBI/AZW3, DOCX, ODT, FB2, RTF, HTML, Markdown, TXT e quadrinhos (CBR, CBZ, CB7, CBT)';
 
 /* ---------------- livro de texto ---------------- */
 const PAGE_CHARS = 1700;
@@ -52,8 +52,36 @@ function pdfDoc(pdf) {
   };
 }
 
-/** Abre o arquivo salvo de um livro (PDF original ou o JSON convertido). */
+/** Livro feito só de imagens (CBR/CBZ/CB7/CBT): cada página é uma imagem, mostrada como no modo Original do PDF. */
+async function imagesDoc(blob) {
+  const { openImagePages } = await import('./comics.js');
+  const arch = await openImagePages(blob);
+  const sizes = {};
+  const bitmap = async (n) => createImageBitmap(await arch.page(n - 1));
+  return {
+    kind: 'pdf', imagesOnly: true, numPages: arch.n,
+    async paras() { return []; },
+    async renderPage(n, canvas, cssWidth) {
+      const bmp = await bitmap(n);
+      sizes[n] = bmp.width / bmp.height;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      let scale = (cssWidth / bmp.width) * dpr;
+      const MAX_PX = 14e6, area = bmp.width * bmp.height * scale * scale;
+      if (area > MAX_PX) scale *= Math.sqrt(MAX_PX / area);
+      canvas.width = Math.max(1, Math.round(bmp.width * scale)); canvas.height = Math.max(1, Math.round(bmp.height * scale));
+      canvas.style.width = cssWidth + 'px';
+      const g = canvas.getContext('2d'); g.imageSmoothingQuality = 'high';
+      g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      bmp.close && bmp.close();
+    },
+    async aspect(n) { if (!sizes[n]) { const b = await bitmap(n); sizes[n] = b.width / b.height; b.close && b.close(); } return sizes[n]; },
+    destroy() { arch.destroy && arch.destroy(); },
+  };
+}
+
+/** Abre o arquivo salvo de um livro (PDF original, o JSON convertido ou o arquivo de imagens de um CBR/CBZ). */
 export async function openBookFile(blob, book) {
+  if (book.format === 'images') return imagesDoc(blob);
   if (book.format === 'text' || blob.type === 'application/json') return textDoc(JSON.parse(await blob.text()));
   return pdfDoc(await openPdf(await blob.arrayBuffer()));
 }

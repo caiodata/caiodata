@@ -13,7 +13,7 @@ App web (PWA) para ler e ouvir livros em PDF, no celular e no computador.
 - **Nuvem**: aberto pelo Claude, a biblioteca, os PDFs (até 20 MB cada), progresso, ajustes e métricas sincronizam entre aparelhos. Fora do Claude, tudo fica no IndexedDB do aparelho.
 
 ### Versão 2
-- **Anotações:** destaques em 4 cores, notas, citações favoritas e marcadores (botão ou voz: “salvar esse trecho”, “nota: …”). Exportação para Notion (rascunho privado, via conector), PDF ou Markdown.
+- **Anotações:** destaques em 4 cores, notas, citações favoritas e marcadores (botão ou voz: “salvar esse trecho”, “nota: …”). Exportação em PDF ou Markdown.
 - **Ao tocar no texto:** ouvir dali, dicionário e tradução da palavra ou do trecho, compartilhar a citação como imagem 1080×1920 para stories.
 - **IA do livro (Claude):** resumo por capítulo, perguntas sem spoiler (só com o texto até onde você leu), leitura guiada, quiz de fixação e mapa mental.
 - **Hábito:** meta diária (minutos ou páginas), sequência e recorde, ritmo (páginas/hora e previsão de término), gêneros mais lidos, desafios do mês e do ano, 16 conquistas, retrospectiva anual.
@@ -21,9 +21,9 @@ App web (PWA) para ler e ouvir livros em PDF, no celular e no computador.
 - **Modo foco** com pomodoro e tela sempre acesa; **sons ambientes** gerados na hora (chuva, lareira, mar, floresta, café, cosmos, noite), com trilha automática pelo gênero.
 - **Sincronização leitura ↔ áudio:** com o áudio parado, o ponto de partida acompanha o trecho visível; ao ouvir, o texto acompanha a voz.
 
-Os recursos de IA, Notion e ditado dependem do app aberto pelo Claude. O resto funciona em qualquer navegador.
+Os recursos de IA e ditado dependem do app aberto pelo Claude. O resto funciona em qualquer navegador.
 
-Aceita **PDF, EPUB, MOBI/AZW/AZW3/PRC (Kindle sem DRM), DOCX, ODT, FB2, RTF, HTML, Markdown e TXT** (e qualquer arquivo de texto puro). Formatos que não são PDF são convertidos ao importar num livro de texto paginado (com capa, título, autor e capítulos) e funcionam com voz, anotações, IA e nuvem. PDFs com texto selecionável funcionam por completo; PDFs digitalizados (só imagem) abrem no modo Original, mas não podem ser lidos em voz alta.
+Aceita **PDF, EPUB, MOBI/AZW/AZW3/PRC (Kindle sem DRM), DOCX, ODT, FB2, RTF, HTML, Markdown e TXT** e quadrinhos **CBR, CBZ, CB7 e CBT** (páginas-imagem no leitor de livros, com zoom e tela cheia; ficam só no aparelho) (e qualquer arquivo de texto puro). Formatos que não são PDF são convertidos ao importar num livro de texto paginado (com capa, título, autor e capítulos) e funcionam com voz, anotações, IA e nuvem. PDFs com texto selecionável funcionam por completo; PDFs digitalizados (só imagem) abrem no modo Original, mas não podem ser lidos em voz alta.
 
 ### Quadrinhos
 Estante própria (menu **Quadrinhos**), separada dos livros, e leitor de imagens:
