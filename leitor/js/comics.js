@@ -1,4 +1,4 @@
-/* Quadrinhos: estante própria e leitor de imagens (CBZ, CBT, ZIP de imagens, PDF como HQ e imagens soltas).
+/* Quadrinhos: estante própria e leitor de imagens (CBZ, CBR, CB7, CBT, ZIP de imagens, PDF como HQ e imagens soltas).
    Leitura página a página com arraste animado, página dupla, rolagem vertical (webtoon), sentido mangá,
    zoom por pinça / duplo toque, miniaturas e progresso sincronizado. */
 import { store } from './store.js';
@@ -137,11 +137,56 @@ function sniff(head) {
   if (head.length >= 262 && String.fromCharCode(...head.subarray(257, 262)) === 'ustar') return 'tar';
   return '';
 }
-async function openArchiveBlob(blob, nameHint = '') {
+async function blobKind(blob, nameHint = '') {
   const head = new Uint8Array(await readSlice(blob, 0, Math.min(blob.size, 512)));
-  const kind = sniff(head) || (/\.cbt$|\.tar$/i.test(nameHint) ? 'tar' : '');
-  if (kind === 'rar') throw new Error('Arquivos CBR (RAR) não podem ser abertos no navegador. Converta para CBZ (no Calibre ou extraindo as imagens e compactando em ZIP) e adicione de novo.');
-  if (kind === '7z') throw new Error('Arquivos CB7 (7-Zip) não podem ser abertos no navegador. Converta para CBZ e adicione de novo.');
+  return sniff(head) || (/\.cbt$|\.tar$/i.test(nameHint) ? 'tar' : '');
+}
+
+/* ---- CBR (RAR 4 e 5) e CB7 (7-Zip): abertos com libarchive.js (WebAssembly, licença MIT) ---- */
+let libarchive = null;
+async function getLibarchive() {
+  if (!libarchive) {
+    libarchive = import('../vendor/libarchive/libarchive.js').then((m) => {
+      m.Archive.init({ workerUrl: new URL('../vendor/libarchive/worker-bundle.js', import.meta.url).href });
+      return m.Archive;
+    }).catch((e) => { libarchive = null; throw e; });
+  }
+  return libarchive;
+}
+/** Extrai as imagens (e o ComicInfo.xml) de um RAR/7z e monta um CBZ, que o leitor abre direto do disco. */
+async function rarToZip(blob, kind) {
+  const Archive = await getLibarchive();
+  let arc;
+  try { arc = await Archive.open(blob instanceof File ? blob : new File([blob], 'hq.' + (kind === 'rar' ? 'cbr' : 'cb7'))); }
+  catch (e) { throw new Error('Não foi possível ler este arquivo ' + (kind === 'rar' ? 'CBR' : 'CB7') + '. Ele pode estar corrompido.'); }
+  try {
+    if (await arc.hasEncryptedData().catch(() => false)) throw new Error('Este arquivo está protegido por senha.');
+    let tree;
+    try { tree = await arc.extractFiles(); }
+    catch (e) {
+      const m = String(e && (e.message || e));
+      throw new Error(/memory|alloc|range/i.test(m) ? 'O arquivo é grande demais para abrir neste aparelho. Tente no computador ou converta para CBZ.' : 'Não foi possível extrair as páginas (' + (m.slice(0, 80) || 'erro') + ').');
+    }
+    const out = [];
+    const walk = (node, path) => {
+      for (const [k, v] of Object.entries(node || {})) {
+        if (v instanceof Blob) out.push({ path: path + k, file: v });
+        else if (v && typeof v === 'object') walk(v, path + k + '/');
+      }
+    };
+    walk(tree, '');
+    const label = kind === 'rar' ? 'CBR' : 'CB7';
+    if (!out.length) throw new Error(`Não foi possível ler este ${label}: ele pode estar corrompido, incompleto ou protegido por senha.`);
+    const keep = out.filter((f) => !/(^|\/)(__MACOSX|\.)/.test(f.path) && (IMG.test(f.path) || /(^|\/)comicinfo\.xml$/i.test(f.path)))
+      .sort((a, b) => natural(a.path, b.path));
+    if (!keep.some((f) => IMG.test(f.path))) throw new Error('Não há imagens de páginas neste arquivo.');
+    return zipStore(keep.map((f) => ({ name: f.path, arrayBuffer: () => f.file.arrayBuffer() })));
+  } finally { try { arc.close && await arc.close(); } catch (e) {} }
+}
+
+async function openArchiveBlob(blob, nameHint = '') {
+  const kind = await blobKind(blob, nameHint);
+  if (kind === 'rar' || kind === '7z') throw new Error('Este arquivo precisa ser convertido antes de abrir. Adicione-o de novo.');
   if (kind === 'zip') return new ZipComic(blob).init();
   if (kind === 'tar') return new TarComic(blob).init();
   if (kind === 'pdf') return new PdfComic(blob).init();
@@ -202,7 +247,7 @@ export async function importComics(files, { onProgress } = {}) {
   const images = files.filter((f) => IMG.test(f.name)).sort((a, b) => natural(a.webkitRelativePath || a.name, b.webkitRelativePath || b.name));
   const others = files.filter((f) => !IMG.test(f.name));
   let added = 0;
-  const jobs = others.map((f) => ({ name: f.name, run: () => importOne(f, f.name) }));
+  const jobs = others.map((f, i) => ({ name: f.name, run: () => importOne(f, f.name, undefined, (t) => onProgress && onProgress(i, others.length + (images.length ? 1 : 0), t)) }));
   if (images.length) {
     const folder = (images[0].webkitRelativePath || '').split('/').slice(-2, -1)[0];
     const title = folder || images[0].name.replace(/[-_ ]*\d+\.[a-z0-9]+$/i, '').replace(/\.[a-z0-9]+$/i, '') || 'Quadrinho';
@@ -216,7 +261,10 @@ export async function importComics(files, { onProgress } = {}) {
   return added;
 }
 
-async function importOne(blob, name, forcedTitle) {
+async function importOne(blob, name, forcedTitle, onStage) {
+  // CBR/CB7: converte uma vez para CBZ (sem recompressão das imagens) e guarda o CBZ
+  const kind = await blobKind(blob, name);
+  if (kind === 'rar' || kind === '7z') { onStage && onStage('Convertendo ' + name); blob = await rarToZip(blob, kind); }
   const arch = await openArchiveBlob(blob, name);
   try {
     if (!arch.n) throw new Error('Não há imagens de páginas neste arquivo.');

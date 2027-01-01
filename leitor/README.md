@@ -27,7 +27,7 @@ Aceita **PDF, EPUB, MOBI/AZW/AZW3/PRC (Kindle sem DRM), DOCX, ODT, FB2, RTF, HTM
 
 ### Quadrinhos
 Estante própria (menu **Quadrinhos**), separada dos livros, e leitor de imagens:
-- **CBZ** (com leitura do `ComicInfo.xml`: série, número, autores, sinopse e sentido mangá), **CBT**, ZIP de imagens, PDF como HQ e imagens soltas (viram uma HQ só). CBR/CB7 mostram como converter.
+- **CBZ** (com leitura do `ComicInfo.xml`: série, número, autores, sinopse e sentido mangá), **CBT**, **CBR** (RAR 4 e 5), **CB7** (7-Zip), ZIP de imagens, PDF como HQ e imagens soltas (viram uma HQ só). CBR e CB7 são abertos com [libarchive.js](https://github.com/nika-begiashvili/libarchivejs) (MIT, em `vendor/libarchive/`) e convertidos uma vez para CBZ, sem recomprimir as imagens.
 - Uma página, **duas páginas** (capa sozinha) ou **rolagem vertical** (webtoon); ajuste à tela, à largura ou tamanho original.
 - **Sentido mangá** (direita → esquerda) em toques, teclas, arraste e miniaturas.
 - Arraste com animação, toques nas bordas, **zoom por pinça / duplo toque / Ctrl + roda**, miniaturas, tela cheia e controles que se escondem.
